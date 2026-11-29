@@ -5,6 +5,10 @@ struct JarvisView: View {
     @AppStorage("jarvis.conversation") private var conversationID = 1
     @State private var conversations: [JarvisConversation] = []
     @State private var threads = false
+    @AppStorage("jarvis.speak") private var speakReplies = false
+    @State private var spokenID: Int?
+    @StateObject private var voiceIn = VoiceInput()
+    @StateObject private var voiceOut = VoiceOutput()
     @State private var token = JarvisCredentials.read() ?? ""
     @State private var messages: [JarvisMessage] = []
     @State private var prompt = ""
@@ -58,13 +62,14 @@ struct JarvisView: View {
                 server = endpoint.absoluteString
                 messages = []
                 conversationID = 1
+                spokenID = nil
                 status = "Connected."
             }
         }
         .sheet(isPresented: $threads) {
             if let client {
                 ConversationsView(client: client, selected: conversationID) { id in
-                    if id != conversationID { messages = []; status = "" }
+                    if id != conversationID { messages = []; status = ""; spokenID = nil }
                     conversationID = id
                 }
             }
@@ -99,6 +104,14 @@ struct JarvisView: View {
                 }
             }
             Spacer()
+            Button {
+                speakReplies.toggle()
+                if !speakReplies { voiceOut.stop() }
+            } label: {
+                Image(systemName: speakReplies ? "speaker.wave.2.fill" : "speaker.slash")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel(speakReplies ? "Stop reading replies aloud" : "Read replies aloud")
             Button { settings = true } label: {
                 Image(systemName: "slider.horizontal.3")
                     .frame(width: 44, height: 44)
@@ -151,12 +164,30 @@ struct JarvisView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 9) {
             if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(ice) }
-            TextField("Message JARVIS", text: $prompt, axis: .vertical)
-                .lineLimit(1...5)
-                .padding(12)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            if !voiceIn.problem.isEmpty { Text(voiceIn.problem).font(.footnote).foregroundStyle(.orange) }
+            HStack(alignment: .bottom, spacing: 8) {
+                TextField(voiceIn.listening ? "Listening…" : "Message JARVIS", text: $prompt, axis: .vertical)
+                    .lineLimit(1...5)
+                    .padding(12)
+                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                Button {
+                    voiceOut.stop()
+                    Task { await voiceIn.toggle() }
+                } label: {
+                    Image(systemName: voiceIn.listening ? "stop.circle.fill" : "mic.fill")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .background(voiceIn.listening ? ice.opacity(0.3) : .white.opacity(0.08), in: Circle())
+                        .symbolEffect(.pulse, isActive: voiceIn.listening && !reduceMotion)
+                }
+                .accessibilityLabel(voiceIn.listening ? "Stop listening" : "Speak to JARVIS")
+                .disabled(busy || client == nil)
+            }
+            .onChange(of: voiceIn.transcript) { _, text in
+                if voiceIn.listening || !text.isEmpty { prompt = text }
+            }
             HStack {
-                Button("Send") { submit(.chat) }.buttonStyle(.borderedProminent)
+                Button("Send") { voiceIn.stop(); submit(.chat) }.buttonStyle(.borderedProminent)
                 Button("Send to Safari") { submit(.task) }.buttonStyle(.bordered)
                 Spacer()
                 if busy { ProgressView().accessibilityLabel("Working") }
@@ -185,6 +216,14 @@ struct JarvisView: View {
         }
     }
 
+    @MainActor private func speakNewest(skip: Bool) {
+        let newest = messages.last(where: { $0.role == "assistant" })?.id ?? 0
+        defer { spokenID = max(spokenID ?? 0, newest) }
+        guard !skip, speakReplies, let spokenID, newest > spokenID,
+              let reply = messages.last(where: { $0.id == newest }) else { return }
+        voiceOut.speak(reply.text)
+    }
+
     private var currentTitle: String? {
         conversations.first { $0.id == conversationID }?.title
     }
@@ -196,8 +235,12 @@ struct JarvisView: View {
     @MainActor private func refresh(_ client: JarvisClient) async {
         do {
             let latest = try await client.conversation(conversationID)
-            if !Task.isCancelled { messages = latest }
+            if !Task.isCancelled {
+                messages = latest
+                speakNewest(skip: spokenID == nil)
+            }
         } catch JarvisError.notFound where conversationID != 1 {
+            spokenID = nil
             conversationID = 1
         } catch {
             if !Task.isCancelled && status.isEmpty { status = error.localizedDescription }

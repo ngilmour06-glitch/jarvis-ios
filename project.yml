@@ -21,6 +21,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: JARVIS
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "JARVIS listens when you tap the microphone button so you can talk instead of type."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "JARVIS turns your speech into text so it can answer you."
         SWIFT_VERSION: "5.0"
   JarvisTests:
     type: bundle.unit-test

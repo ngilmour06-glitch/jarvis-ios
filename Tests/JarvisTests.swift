@@ -57,3 +57,10 @@ final class ClientURLTests: XCTestCase {
         XCTAssertEqual(list.first?.title, "Main")
     }
 }
+
+final class VoiceTextTests: XCTestCase {
+    func testMarkdownIsNotReadAloud() {
+        XCTAssertEqual(VoiceOutput.plain("**Done.** Use `git`"), "Done. Use git")
+        XCTAssertEqual(VoiceOutput.plain("  "), "")
+    }
+}
