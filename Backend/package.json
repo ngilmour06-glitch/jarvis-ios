@@ -2,9 +2,18 @@
   "name": "jarvis-backend",
   "private": true,
   "type": "module",
-  "engines": {"node": ">=22.13"},
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "start": "node server/start-jarvis.mjs",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --test test/*.test.mjs",
+    "test:postgres": "JARVIS_TEST_STORE=postgres node --test test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1"
+  },
+  "dependencies": {
+    "postgres": "^3.4.9"
   }
 }

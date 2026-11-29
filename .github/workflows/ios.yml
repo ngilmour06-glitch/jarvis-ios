@@ -13,9 +13,12 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
           node-version: 24
-      - name: Backend tests
+      - name: Backend tests (SQLite and Postgres)
         working-directory: Backend
-        run: npm test
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+          npm run test:postgres
   build:
     runs-on: macos-26
     timeout-minutes: 30

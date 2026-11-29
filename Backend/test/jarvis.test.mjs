@@ -1,6 +1,17 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createJarvis} from '../server/jarvis.mjs';
+import {postgresStore} from '../server/store-postgres.mjs';
+
+// JARVIS_TEST_STORE=postgres runs every test against Postgres (PGlite in memory).
+const usePostgres = process.env.JARVIS_TEST_STORE === 'postgres';
+async function testStore() {
+  if (!usePostgres) return undefined;
+  const {PGlite} = await import('@electric-sql/pglite');
+  const pg = new PGlite();
+  const adapter = runner => ({query: async (text, params = []) => (await runner.query(text, params)).rows});
+  return postgresStore({...adapter(pg), transaction: fn => pg.transaction(tx => fn(adapter(tx)))});
+}
 
 const token = 't'.repeat(40);
 const auth = {Authorization: 'Bearer ' + token, 'Content-Type': 'application/json'};
@@ -18,7 +29,7 @@ function fakeModel(text = 'At your service.') {
 }
 
 async function start(model = fakeModel()) {
-  const server = createJarvis({token, apiKey: 'sk-test', database: ':memory:', request: model.request});
+  const server = createJarvis({token, apiKey: 'sk-test', database: ':memory:', store: await testStore(), request: model.request});
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const base = 'http://127.0.0.1:' + server.address().port;
   return {base, model, close: () => new Promise(resolve => server.close(resolve))};
@@ -126,7 +137,7 @@ test('conversations: create, chat, auto-title, rename, archive', async () => {
   } finally { await app.close(); }
 });
 
-test('an existing database keeps its history in the main conversation', async () => {
+test('an existing database keeps its history in the main conversation', {skip: usePostgres}, async () => {
   const {DatabaseSync} = await import('node:sqlite');
   const {mkdtempSync, rmSync} = await import('node:fs');
   const {join} = await import('node:path');
@@ -166,7 +177,7 @@ test('queued tasks are listed across conversations until claimed', async () => {
 });
 
 test('repeated bad tokens and heavy model use are rate limited', async () => {
-  const server = createJarvis({token, apiKey: 'sk-test', database: ':memory:', request: fakeModel().request,
+  const server = createJarvis({token, apiKey: 'sk-test', database: ':memory:', store: await testStore(), request: fakeModel().request,
     limits: {failures: 2, model: 2, windowMs: 60_000}});
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   try {
