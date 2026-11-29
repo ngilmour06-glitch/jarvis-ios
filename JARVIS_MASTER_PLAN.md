@@ -89,12 +89,20 @@ Gaps found:
   results between JARVIS and other assistants.
 - Siri cannot be replaced; App Intents give phrases that launch JARVIS actions.
 
+## Release infrastructure already in place (reuse, don't recreate)
+
+- Team 4RWRV2TPA3; app record "JARVIS by Noah Gilmour", `com.noahgilmour.jarvis`.
+- kat-app `jarvis-testflight.yml` signs and uploads from a source snapshot,
+  using kat-app's `KAT_DISTRIBUTION_RSA_KEY_B64` and `ASC_PRIVATE_KEY` secrets
+  and profile "JARVIS TestFlight Distribution". Last run succeeded 2026-11-29.
+- kat-app `safari-copilot-testflight.yml` shows the two-profile pattern
+  (app + extension) to copy for item 15.
+
 ## What needs Noah
 
-- Apple Team ID, and bundle IDs `com.noahgilmour.jarvis` (+ `.safari`)
-  registered with an App Group.
-- App Store Connect API key (Issuer ID, Key ID, .p8) added as GitHub Actions
-  secrets by Noah, never pasted into chat.
-- A backend host and its `OPENAI_API_KEY` and token set on the host.
-- Access for Claude to the `safari-copilot` repo.
-- Testing on a real iPhone (voice, Safari extension, TestFlight install).
+- Approval to create a provisioning profile and App Group for a JARVIS Safari
+  extension bundle ID (new Apple account resources; nothing revoked).
+- Access for Claude to the `safari-copilot` repo, and write access to
+  `kat-app` when it's time to refresh the release snapshot.
+- A backend host with `OPENAI_API_KEY` and the server token set on it.
+- Testing on his iPhone (voice, Safari extension, TestFlight install).

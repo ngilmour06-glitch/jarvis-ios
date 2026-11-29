@@ -3,18 +3,31 @@ on: [push, workflow_dispatch]
 permissions:
   contents: read
 jobs:
-  build:
-    runs-on: macos-26
-    timeout-minutes: 15
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - run: |
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 24
+      - name: Backend tests
+        working-directory: Backend
+        run: npm test
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Generate project
+        run: |
           scripts/ci/install_xcodegen.sh
           build/tools/xcodegen/bin/xcodegen generate
-          xcodebuild -quiet -project Jarvis.xcodeproj -scheme Jarvis -destination 'generic/platform=iOS Simulator' -derivedDataPath build/simulator CODE_SIGNING_ALLOWED=NO build
-      - name: Launch JARVIS
+      - name: Pick an iPhone simulator
         run: |
           set -euo pipefail
           device=$(xcrun simctl list devices available -j | python3 -c '
@@ -27,18 +40,33 @@ jobs:
                       sys.exit(0)
           sys.exit("No iPhone simulator available")
           ')
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
-          xcrun simctl install "$device" build/simulator/Build/Products/Debug-iphonesimulator/Jarvis.app
-          xcrun simctl launch "$device" com.noahgilmour.jarvis
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Build and run unit tests
+        run: |
+          status=0
+          xcodebuild -project Jarvis.xcodeproj -scheme Jarvis -destination "id=$DEVICE" \
+            -derivedDataPath build/simulator -resultBundlePath build/results/Tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO test > build/xcodebuild.log 2>&1 || status=$?
+          grep -E "error:|Test Case .*(passed|failed)|Executed|\*\* TEST" build/xcodebuild.log | tail -60
+          exit $status
+      - name: Launch JARVIS
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$DEVICE" || true
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl status_bar "$DEVICE" override --time '9:41' --batteryState charged --batteryLevel 100
+          xcrun simctl install "$DEVICE" build/simulator/Build/Products/Debug-iphonesimulator/Jarvis.app
+          xcrun simctl launch "$DEVICE" com.noahgilmour.jarvis
           sleep 3
           mkdir -p build/preview
-          xcrun simctl io "$device" screenshot build/preview/JARVIS-welcome.png
-          xcrun simctl terminate "$device" com.noahgilmour.jarvis
-      - name: Save welcome screen
+          xcrun simctl io "$DEVICE" screenshot build/preview/JARVIS-welcome.png
+          xcrun simctl terminate "$DEVICE" com.noahgilmour.jarvis
+      - name: Save welcome screen and logs
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: jarvis-iphone-preview
-          path: build/preview/JARVIS-welcome.png
-          if-no-files-found: error
+          path: |
+            build/preview/JARVIS-welcome.png
+            build/xcodebuild.log
+          if-no-files-found: warn

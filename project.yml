@@ -22,8 +22,23 @@ targets:
         INFOPLIST_KEY_CFBundleDisplayName: JARVIS
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         SWIFT_VERSION: "5.0"
+  JarvisTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Tests
+    dependencies:
+      - target: Jarvis
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
 schemes:
   Jarvis:
     build:
       targets:
         Jarvis: all
+        JarvisTests: [test]
+    test:
+      targets:
+        - JarvisTests

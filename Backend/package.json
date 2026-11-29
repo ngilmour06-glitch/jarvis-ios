@@ -1,0 +1,10 @@
+{
+  "name": "jarvis-backend",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.13"},
+  "scripts": {
+    "start": "node server/start-jarvis.mjs",
+    "test": "node --test test/*.test.mjs"
+  }
+}

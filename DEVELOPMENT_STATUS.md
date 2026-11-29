@@ -15,10 +15,16 @@ Safari extension on device, TestFlight install) are marked "needs device".
 - Audited repo at 191ae9a. Last CI run on main: success (simulator build and
   launch screenshot).
 - Created this file and the master plan on `jarvis-dev`.
+- Audited kat-app release pipeline: JARVIS snapshot matches main; signing,
+  profile and ASC key already exist there. Added ARCHITECTURE.md,
+  KNOWN_LIMITATIONS.md, TESTING_CHECKLIST.md.
+- Item 3: backend `node --test` suite, 7/7 passing locally (Node 22).
+- Item 2: `JarvisTests` unit test target and CI test step. Verified by CI only.
 
 ## Blockers
 - `safari-copilot` repo not yet shared with Claude (blocks 15-17).
-- Team ID and App Store Connect API key secrets not yet set (blocks 21-22).
+- Safari extension profile and App Group need Noah's approval (blocks 15).
+- kat-app is attached read-only; refreshing the release snapshot needs write.
 - No deployed backend (blocks end-to-end chat testing on device).
 
 ## Next
