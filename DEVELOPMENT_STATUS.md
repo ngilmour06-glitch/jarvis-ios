@@ -46,6 +46,13 @@ Safari extension on device, TestFlight install) are marked "needs device".
 - Item 18: App Intents — "Ask JARVIS" and "Send task to JARVIS in Safari"
   for Siri, Shortcuts and the Action button. ✅ CI build. 📱 needs device.
 
+- Release prep: `scripts/release/make_snapshot.py`, v0.2.0, PrivacyInfo.xcprivacy,
+  ITSAppUsesNonExemptEncryption=NO; CI compiles the release package for device. ✅
+- **TestFlight: JARVIS 0.2.0 (build 3) uploaded** via kat-app
+  jarvis-testflight run 46322544803 from jarvis-dev@e0bf6a7 (app only, no
+  Safari extension). "Upload succeeded"; processing at Apple. 📱 install + test.
+  Note: Apple warns builds must use the iOS 27 SDK from April 2027.
+
 ## Blockers
 - TestFlight with the extension needs a provisioning profile for
   com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
