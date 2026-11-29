@@ -5,7 +5,8 @@
 ```
 iPhone app (SwiftUI) ──HTTPS + bearer token──► Backend (Node 24, SQLite)
 Safari extension     ──HTTPS + bearer token──►   ├─ /chat   → OpenAI Responses API
-                                                 ├─ /task, /claim, /finish  (Safari task queue)
+                                                 ├─ /task, /tasks, /claim, /finish  (Safari queue)
+                                                 ├─ /conversations (+ /rename, /archive)
                                                  ├─ /plan   → one browser step as strict JSON
                                                  └─ /conversation (shared history)
 ```
@@ -14,9 +15,14 @@ Safari extension     ──HTTPS + bearer token──►   ├─ /chat   → Op
   `JarvisClient` (HTTP), `JarvisCredentials` (Keychain, this device only).
 - **Backend** (`Backend/server/jarvis.mjs`): one process, one SQLite file.
   The OpenAI key lives only on the server. The app never holds it.
-- **Safari extension**: today a separate app (`safari-copilot`). Plan item 15
-  moves a JARVIS extension target into this project so the app and extension
-  share a token through an App Group.
+- **Safari extension** (`Extension/`, target `JarvisSafari`): Web Extension
+  ported from Safari Copilot. `background.js` runs the plan loop against
+  `/plan`, lists `/tasks`, claims and finishes tasks; `page.js` draws the
+  floating panel and performs approved clicks and fills. Settings hold the
+  server address and token in extension storage (an App Group to share the
+  app's token is a later step and needs a new Apple resource).
+- **Rate limits**: in-memory per client address; behind a single proxy all
+  traffic shares one bucket, which is fine for one user.
 
 ## Build and release
 

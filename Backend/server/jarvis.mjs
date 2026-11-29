@@ -4,7 +4,24 @@ import {readFile} from 'node:fs/promises';
 import {DatabaseSync} from 'node:sqlite';
 import {makeHandler} from './server.mjs';
 
-export function createJarvis({token, apiKey, database, request = fetch}) {
+// Fixed-window limiter keyed by client address. In memory; resets on restart.
+export function makeLimiter({limit, windowMs, now = Date.now}) {
+  const hits = new Map();
+  return key => {
+    const time = now();
+    const entry = hits.get(key);
+    if (!entry || time - entry.start >= windowMs) {
+      if (hits.size > 5000) hits.clear();
+      hits.set(key, {start: time, count: 1});
+      return true;
+    }
+    entry.count += 1;
+    return entry.count <= limit;
+  };
+}
+
+export function createJarvis({token, apiKey, database, request = fetch,
+  limits = {failures: 20, model: 40, windowMs: 60_000}}) {
   if (!token || token.length < 32 || !apiKey) throw new Error('Set COPILOT_TOKEN and OPENAI_API_KEY.');
   const db = new DatabaseSync(database);
   db.exec(`CREATE TABLE IF NOT EXISTS messages (
@@ -44,6 +61,8 @@ export function createJarvis({token, apiKey, database, request = fetch}) {
     accessToken: token, apiKey, request,
     conversationContext: () => context()
   });
+  const failureLimit = makeLimiter({limit: limits.failures, windowMs: limits.windowMs});
+  const modelLimit = makeLimiter({limit: limits.model, windowMs: limits.windowMs});
   return createServer(async (req,res) => {
     const reply = (status, data) => {
       res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
@@ -64,8 +83,13 @@ export function createJarvis({token, apiKey, database, request = fetch}) {
     }
     const expected = Buffer.from('Bearer ' + token);
     const supplied = Buffer.from(req.headers.authorization || '');
+    const client = req.socket.remoteAddress || 'unknown';
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+      if (!failureLimit(client)) return reply(429,{error:'Too many attempts. Wait a minute.'});
       return reply(401,{error:'Invalid access token'});
+    }
+    if ((path === '/chat' || path === '/plan') && req.method === 'POST' && !modelLimit(client)) {
+      return reply(429,{error:'JARVIS is getting a lot of requests. Wait a minute.'});
     }
     if (path === '/plan' && req.method === 'POST') return plan(req,res);
     if (path === '/conversation' && req.method === 'GET') {

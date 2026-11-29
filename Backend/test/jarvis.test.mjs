@@ -164,3 +164,17 @@ test('queued tasks are listed across conversations until claimed', async () => {
     assert.deepEqual(tasks.map(t => t.prompt), ['Task B']);
   } finally { await app.close(); }
 });
+
+test('repeated bad tokens and heavy model use are rate limited', async () => {
+  const server = createJarvis({token, apiKey: 'sk-test', database: ':memory:', request: fakeModel().request,
+    limits: {failures: 2, model: 2, windowMs: 60_000}});
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const bad = () => fetch(base + '/conversation', {headers: {Authorization: 'Bearer nope'}});
+    assert.deepEqual([(await bad()).status, (await bad()).status, (await bad()).status], [401, 401, 429]);
+    const chat = () => fetch(base + '/chat', {method: 'POST', headers: auth, body: JSON.stringify({prompt: 'hi'})});
+    assert.deepEqual([(await chat()).status, (await chat()).status, (await chat()).status], [200, 200, 429]);
+    assert.equal((await fetch(base + '/conversation', {headers: auth})).status, 200, 'reading history still works');
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});

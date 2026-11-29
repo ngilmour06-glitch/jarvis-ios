@@ -19,13 +19,29 @@ Safari extension on device, TestFlight install) are marked "needs device".
   profile and ASC key already exist there. Added ARCHITECTURE.md,
   KNOWN_LIMITATIONS.md, TESTING_CHECKLIST.md.
 - Item 3: backend `node --test` suite, 7/7 passing locally (Node 22).
-- Item 2: `JarvisTests` unit test target and CI test step. Verified by CI only.
+- Item 2: `JarvisTests` unit test target and CI test step. ✅ CI: 4/4 Swift
+  tests pass on macos-26 simulator.
+- Item 4: multiple conversations. Backend (additive migration, old DBs keep
+  history in "Main") and app list with new, rename, remove. ✅ CI build + tests.
+- Items 8–9: push-to-talk speech input (on-device when available) and spoken
+  replies (en-GB voice, speaker toggle). ✅ CI build. 📱 needs device for mic.
+- Item 15–17 (in progress): Safari Copilot extension merged in as
+  `JarvisSafari` (com.noahgilmour.jarvis.safari). Reads the JARVIS queue via new
+  GET /tasks, runs with the same approval rules, saves results via /finish.
+- Item 13 (partial): rate limits on bad tokens and on model routes.
+- Read GPT's "Claude Jarvis Development Loop" (recommends merging Safari
+  Copilot into JARVIS, now done) and Grok's audit (addressed: tests, docs,
+  rate limiting, voice; still open: structured memory, polling, pinning).
 
 ## Blockers
-- `safari-copilot` repo not yet shared with Claude (blocks 15-17).
+- TestFlight with the extension needs a provisioning profile for
+  com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
+  the app profile today, so the release snapshot must stay app-only until a
+  second profile exists.
 - Safari extension profile and App Group need Noah's approval (blocks 15).
 - kat-app is attached read-only; refreshing the release snapshot needs write.
 - No deployed backend (blocks end-to-end chat testing on device).
 
 ## Next
-- P0 items 2 and 3: test targets and CI test steps.
+- Confirm extension bundling in CI, then streaming replies (item 6),
+  Markdown (7), App Intents (18), structured memory (Grok).
