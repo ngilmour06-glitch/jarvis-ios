@@ -64,3 +64,19 @@ final class VoiceTextTests: XCTestCase {
         XCTAssertEqual(VoiceOutput.plain("  "), "")
     }
 }
+
+final class StreamAndMarkdownTests: XCTestCase {
+    func testParsesStreamLines() {
+        XCTAssertEqual(JarvisStreamEvent.parse(#"data: {"delta":"Hi"}"#)?.delta, "Hi")
+        XCTAssertEqual(JarvisStreamEvent.parse(#"data: {"done":true,"answer":"Hi"}"#)?.done, true)
+        XCTAssertEqual(JarvisStreamEvent.parse(#"data: {"error":"nope"}"#)?.error, "nope")
+        XCTAssertNil(JarvisStreamEvent.parse("event: ping"))
+        XCTAssertNil(JarvisStreamEvent.parse("data: not json"))
+    }
+
+    func testInlineMarkdownRenders() {
+        let text = JarvisView.rich("**Bold** and `code`")
+        XCTAssertEqual(String(text.characters), "Bold and code")
+        XCTAssertEqual(String(JarvisView.rich("plain\nlines").characters), "plain\nlines")
+    }
+}

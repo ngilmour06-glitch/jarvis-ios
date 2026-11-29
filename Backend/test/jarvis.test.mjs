@@ -178,3 +178,69 @@ test('repeated bad tokens and heavy model use are rate limited', async () => {
     assert.equal((await fetch(base + '/conversation', {headers: auth})).status, 200, 'reading history still works');
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+function streamingModel(pieces, {fail = false} = {}) {
+  const calls = [];
+  const request = async (url, init) => {
+    calls.push(JSON.parse(init.body));
+    const events = pieces.map(delta => ({type: 'response.output_text.delta', delta}));
+    if (fail) events.push({type: 'response.failed'});
+    // Split mid-event to prove the parser buffers across chunks.
+    const text = events.map(e => 'event: x\ndata: ' + JSON.stringify(e) + '\n\n').join('') + 'data: [DONE]\n\n';
+    const half = Math.floor(text.length / 2);
+    return new Response(new ReadableStream({start(c) {
+      c.enqueue(new TextEncoder().encode(text.slice(0, half)));
+      c.enqueue(new TextEncoder().encode(text.slice(half)));
+      c.close();
+    }}), {status: 200});
+  };
+  return {calls, request};
+}
+
+async function readEvents(res) {
+  const text = await res.text();
+  return text.split('\n\n').filter(Boolean).map(b => JSON.parse(b.replace(/^data: /, '')));
+}
+
+test('streamed chat sends pieces, then saves the full answer', async () => {
+  const app = await start(streamingModel(['Good ', 'evening, ', 'sir.']));
+  try {
+    const res = await fetch(app.base + '/chat/stream', {method: 'POST', headers: auth, body: JSON.stringify({prompt: 'Hi'})});
+    assert.equal(res.headers.get('content-type'), 'text/event-stream');
+    const events = await readEvents(res);
+    assert.deepEqual(events.filter(e => e.delta).map(e => e.delta), ['Good ', 'evening, ', 'sir.']);
+    assert.deepEqual(events.at(-1), {done: true, answer: 'Good evening, sir.'});
+    assert.equal(app.model.calls[0].stream, true);
+    const {messages} = await (await fetch(app.base + '/conversation', {headers: auth})).json();
+    assert.equal(messages.at(-1).text, 'Good evening, sir.');
+  } finally { await app.close(); }
+});
+
+test('a stream that fails reports an error and stores nothing', async () => {
+  const app = await start(streamingModel(['Half'], {fail: true}));
+  try {
+    const res = await fetch(app.base + '/chat/stream', {method: 'POST', headers: auth, body: JSON.stringify({prompt: 'Hi'})});
+    const events = await readEvents(res);
+    assert.ok(events.at(-1).error);
+    const {messages} = await (await fetch(app.base + '/conversation', {headers: auth})).json();
+    assert.equal(messages.length, 0);
+  } finally { await app.close(); }
+});
+
+test('memory: remember in chat, list, add, delete, and it reaches the model', async () => {
+  const app = await start();
+  try {
+    const post = (path, body) => fetch(app.base + path, {method: 'POST', headers: auth, body: JSON.stringify(body)});
+    await post('/chat', {prompt: 'Remember that I drive an Aston Martin'});
+    assert.equal((await post('/memories', {text: '  prefers short answers '})).status, 201);
+    assert.equal((await post('/memories', {text: ''})).status, 400);
+    let {memories} = await (await fetch(app.base + '/memories', {headers: auth})).json();
+    assert.deepEqual(memories.map(m => m.text), ['prefers short answers', 'I drive an Aston Martin']);
+    await post('/chat', {prompt: 'What do I drive?'});
+    const sent = JSON.parse(app.model.calls.at(-1).body.input);
+    assert.match(sent.memory, /Aston Martin/);
+    assert.equal((await post('/memories/delete', {id: memories[0].id})).status, 200);
+    ({memories} = await (await fetch(app.base + '/memories', {headers: auth})).json());
+    assert.equal(memories.length, 1);
+  } finally { await app.close(); }
+});

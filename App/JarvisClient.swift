@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-struct JarvisMessage: Decodable, Identifiable {
+struct JarvisMessage: Decodable, Identifiable, Equatable {
     let id: Int
     let role: String
     let text: String
@@ -13,6 +13,25 @@ struct JarvisConversation: Decodable, Identifiable, Hashable, Sendable {
     let id: Int
     let title: String
     let updated: Int?
+}
+
+struct JarvisMemory: Decodable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let text: String
+}
+
+/// One line of the /chat/stream event stream.
+struct JarvisStreamEvent: Decodable, Equatable {
+    let delta: String?
+    let done: Bool?
+    let answer: String?
+    let error: String?
+
+    static func parse(_ line: String) -> JarvisStreamEvent? {
+        guard line.hasPrefix("data:") else { return nil }
+        let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+        return try? JSONDecoder().decode(JarvisStreamEvent.self, from: Data(json.utf8))
+    }
 }
 
 struct JarvisClient: Sendable {
@@ -50,6 +69,58 @@ struct JarvisClient: Sendable {
 
     func submit(_ prompt: String, to route: Route, conversation: Int = 1) async throws {
         _ = try await request(route.rawValue, body: ["prompt": prompt, "conversation": conversation])
+    }
+
+    func memories() async throws -> [JarvisMemory] {
+        struct Response: Decodable { let memories: [JarvisMemory] }
+        return try JSONDecoder().decode(Response.self, from: try await request("memories")).memories
+    }
+
+    func addMemory(_ text: String) async throws {
+        _ = try await request("memories", body: ["text": text])
+    }
+
+    func deleteMemory(_ id: Int) async throws {
+        _ = try await request("memories/delete", body: ["id": id])
+    }
+
+    /// Streams a chat reply piece by piece. Throws `notFound` on backends without streaming.
+    func stream(_ prompt: String, conversation: Int) -> AsyncThrowingStream<String, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    guard let url = Self.url(base: baseURL, path: "chat/stream", query: []) else {
+                        throw JarvisError.invalidResponse
+                    }
+                    var request = URLRequest(url: url)
+                    request.httpMethod = "POST"
+                    request.timeoutInterval = 95
+                    request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: ["prompt": prompt, "conversation": conversation])
+                    let (bytes, response) = try await URLSession.shared.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw JarvisError.invalidResponse }
+                    if http.statusCode == 404 { throw JarvisError.notFound("Streaming unavailable.") }
+                    guard (200..<300).contains(http.statusCode) else {
+                        var body = Data()
+                        for try await byte in bytes { body.append(byte); if body.count > 4096 { break } }
+                        struct Failure: Decodable { let error: String }
+                        let message = try? JSONDecoder().decode(Failure.self, from: body).error
+                        throw JarvisError.server(message ?? "Server returned HTTP \(http.statusCode).")
+                    }
+                    for try await line in bytes.lines {
+                        guard let event = JarvisStreamEvent.parse(line) else { continue }
+                        if let error = event.error { throw JarvisError.server(error) }
+                        if let delta = event.delta { continuation.yield(delta) }
+                        if event.done == true { break }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     static func url(base: URL, path: String, query: [URLQueryItem]) -> URL? {

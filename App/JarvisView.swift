@@ -13,6 +13,8 @@ struct JarvisView: View {
     @State private var messages: [JarvisMessage] = []
     @State private var prompt = ""
     @State private var busy = false
+    @State private var pendingPrompt: String?
+    @State private var pendingReply = ""
     @State private var status = ""
     @State private var settings = false
     @State private var revealed = false
@@ -37,6 +39,13 @@ struct JarvisView: View {
                         ForEach(messages) { message in
                             messageCard(message).id(message.id)
                         }
+                        if let pendingPrompt {
+                            messageCard(JarvisMessage(id: -1, role: "user", text: pendingPrompt, state: nil, result: nil))
+                            messageCard(JarvisMessage(id: -2, role: "assistant",
+                                                      text: pendingReply.isEmpty ? "…" : pendingReply + " ▍",
+                                                      state: nil, result: nil))
+                                .id(-2)
+                        }
                     }
                     .frame(maxWidth: 680)
                     .frame(maxWidth: .infinity)
@@ -45,6 +54,9 @@ struct JarvisView: View {
                 .defaultScrollAnchor(.bottom)
                 .onChange(of: messages.last?.id) { _, id in
                     if let id { proxy.scrollTo(id, anchor: .bottom) }
+                }
+                .onChange(of: pendingReply) { _, _ in
+                    if pendingPrompt != nil { proxy.scrollTo(-2, anchor: .bottom) }
                 }
             }
             composer
@@ -78,10 +90,13 @@ struct JarvisView: View {
             if reduceMotion { revealed = true }
             else { withAnimation(.easeOut(duration: 0.8)) { revealed = true } }
             guard scenePhase == .active, let client else { return }
+            // Poll quickly while things change, back off to 30 s when idle.
+            var delay = 5.0
             while !Task.isCancelled {
-                await refresh(client)
+                let changed = await refresh(client)
                 await loadTitles(client)
-                try? await Task.sleep(for: .seconds(5))
+                delay = changed ? 5 : min(delay * 1.5, 30)
+                try? await Task.sleep(for: .seconds(delay))
             }
         }
     }
@@ -148,12 +163,12 @@ struct JarvisView: View {
             Text(message.role == "assistant" ? "JARVIS" : "YOU")
                 .font(.caption.monospaced().weight(.semibold))
                 .foregroundStyle(ice)
-            Text(message.text).textSelection(.enabled)
+            Text(Self.rich(message.text)).textSelection(.enabled)
             if let state = message.state {
                 Text("Safari · " + state.capitalized).font(.caption).foregroundStyle(.secondary)
             }
             if let result = message.result {
-                Text(result).textSelection(.enabled)
+                Text(Self.rich(result)).textSelection(.enabled)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -206,13 +221,29 @@ struct JarvisView: View {
         busy = true
         status = ""
         Task {
-            defer { busy = false }
+            defer { busy = false; pendingPrompt = nil; pendingReply = "" }
             do {
-                try await client.submit(text, to: route, conversation: conversationID)
-                if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == text { prompt = "" }
-                if route == .task { status = "Queued. In Safari, open JARVIS from the Extensions menu and tap Run from JARVIS." }
+                if route == .chat {
+                    prompt = ""
+                    pendingPrompt = text
+                    do {
+                        for try await piece in client.stream(text, conversation: conversationID) {
+                            pendingReply += piece
+                        }
+                    } catch JarvisError.notFound {
+                        // Older backend without streaming.
+                        try await client.submit(text, to: .chat, conversation: conversationID)
+                    }
+                } else {
+                    try await client.submit(text, to: route, conversation: conversationID)
+                    if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == text { prompt = "" }
+                    status = "Queued. In Safari, open JARVIS from the Extensions menu and tap Run from JARVIS."
+                }
                 await refresh(client)
-            } catch { status = error.localizedDescription }
+            } catch {
+                status = error.localizedDescription
+                if prompt.isEmpty { prompt = text }
+            }
         }
     }
 
@@ -232,19 +263,29 @@ struct JarvisView: View {
         if let latest = try? await client.conversations(), !Task.isCancelled { conversations = latest }
     }
 
-    @MainActor private func refresh(_ client: JarvisClient) async {
+    /// Returns true when the conversation changed.
+    @discardableResult
+    @MainActor private func refresh(_ client: JarvisClient) async -> Bool {
         do {
             let latest = try await client.conversation(conversationID)
-            if !Task.isCancelled {
-                messages = latest
-                speakNewest(skip: spokenID == nil)
-            }
+            guard !Task.isCancelled, latest != messages else { return false }
+            messages = latest
+            speakNewest(skip: spokenID == nil)
+            return true
         } catch JarvisError.notFound where conversationID != 1 {
             spokenID = nil
             conversationID = 1
+            return true
         } catch {
             if !Task.isCancelled && status.isEmpty { status = error.localizedDescription }
+            return false
         }
+    }
+
+    /// Inline Markdown (bold, italics, code, links); falls back to plain text.
+    static func rich(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 
     static func serverURL(_ value: String) -> URL? {
@@ -313,6 +354,13 @@ private struct ConversationsView: View {
         NavigationStack {
             List {
                 if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                Section {
+                    NavigationLink {
+                        MemoryView(client: client)
+                    } label: {
+                        Label("What JARVIS remembers", systemImage: "brain")
+                    }
+                }
                 ForEach(items) { item in
                     Button {
                         choose(item.id)
@@ -380,6 +428,54 @@ private struct ConversationsView: View {
                 if item.id == selected { choose(1) }
                 await load()
             } catch { status = error.localizedDescription }
+        }
+    }
+}
+
+private struct MemoryView: View {
+    let client: JarvisClient
+    @State private var items: [JarvisMemory] = []
+    @State private var draft = ""
+    @State private var status = ""
+
+    var body: some View {
+        List {
+            Section {
+                HStack {
+                    TextField("Add something to remember", text: $draft)
+                    Button("Add") { add() }
+                        .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            } footer: {
+                Text("You can also say “Remember that …” in any chat. JARVIS uses these in every conversation.")
+            }
+            if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+            Section {
+                ForEach(items) { item in Text(item.text) }
+                    .onDelete { offsets in
+                        let doomed = offsets.map { items[$0] }
+                        Task {
+                            for item in doomed { try? await client.deleteMemory(item.id) }
+                            await load()
+                        }
+                    }
+            }
+        }
+        .navigationTitle("Memory")
+        .task { await load() }
+    }
+
+    @MainActor private func load() async {
+        do { items = try await client.memories(); status = items.isEmpty ? "Nothing saved yet." : "" }
+        catch { status = "This server doesn't support memory yet. Update the backend." }
+    }
+
+    @MainActor private func add() {
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        Task {
+            do { try await client.addMemory(text); draft = ""; await load() }
+            catch { status = error.localizedDescription }
         }
     }
 }
