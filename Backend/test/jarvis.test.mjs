@@ -100,3 +100,52 @@ test('the web panel loads without a token and sets a CSP', async () => {
     assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);
   } finally { await app.close(); }
 });
+
+test('conversations: create, chat, auto-title, rename, archive', async () => {
+  const app = await start();
+  try {
+    const post = (path, body) => fetch(app.base + path, {method: 'POST', headers: auth, body: JSON.stringify(body)});
+    const created = await (await post('/conversations', {})).json();
+    assert.ok(created.id > 1);
+    assert.equal((await post('/chat', {prompt: 'Plan my Chicago move', conversation: created.id})).status, 200);
+    await post('/chat', {prompt: 'Main thread hello'});
+    const own = await (await fetch(app.base + '/conversation?id=' + created.id, {headers: auth})).json();
+    assert.deepEqual(own.messages.map(m => m.text), ['Plan my Chicago move', 'At your service.']);
+    const main = await (await fetch(app.base + '/conversation', {headers: auth})).json();
+    assert.equal(main.messages[0].text, 'Main thread hello');
+    let {conversations} = await (await fetch(app.base + '/conversations', {headers: auth})).json();
+    assert.equal(conversations.find(c => c.id === created.id).title, 'Plan my Chicago move');
+    assert.equal((await post('/conversations/rename', {id: created.id, title: '  Chicago  '})).status, 200);
+    assert.equal((await post('/conversations/rename', {id: created.id, title: ''})).status, 400);
+    assert.equal((await post('/conversations/archive', {id: 1})).status, 400);
+    assert.equal((await post('/conversations/archive', {id: created.id})).status, 200);
+    ({conversations} = await (await fetch(app.base + '/conversations', {headers: auth})).json());
+    assert.deepEqual(conversations.map(c => c.id), [1]);
+    assert.equal((await post('/chat', {prompt: 'x', conversation: created.id})).status, 404);
+    assert.equal((await fetch(app.base + '/conversation?id=999', {headers: auth})).status, 404);
+  } finally { await app.close(); }
+});
+
+test('an existing database keeps its history in the main conversation', async () => {
+  const {DatabaseSync} = await import('node:sqlite');
+  const {mkdtempSync, rmSync} = await import('node:fs');
+  const {join} = await import('node:path');
+  const {tmpdir} = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'jarvis-'));
+  const file = join(dir, 'old.sqlite');
+  const old = new DatabaseSync(file);
+  old.exec(`CREATE TABLE messages (id INTEGER PRIMARY KEY, role TEXT NOT NULL, text TEXT NOT NULL,
+    state TEXT, result TEXT, lease TEXT, expires INTEGER)`);
+  old.prepare('INSERT INTO messages (role,text) VALUES (?,?)').run('user', 'Before the upgrade');
+  old.close();
+  const server = createJarvis({token, apiKey: 'sk-test', database: file, request: fakeModel().request});
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = 'http://127.0.0.1:' + server.address().port;
+    const {messages} = await (await fetch(base + '/conversation', {headers: auth})).json();
+    assert.deepEqual(messages.map(m => m.text), ['Before the upgrade']);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    rmSync(dir, {recursive: true, force: true});
+  }
+});
