@@ -67,6 +67,21 @@ struct JarvisClient: Sendable {
         _ = try await request("conversations/archive", body: ["id": id])
     }
 
+    /// Sends a chat message and returns JARVIS's answer.
+    func ask(_ prompt: String, conversation: Int = 1) async throws -> String {
+        struct Answer: Decodable { let answer: String }
+        let data = try await request(Route.chat.rawValue, body: ["prompt": prompt, "conversation": conversation])
+        return try JSONDecoder().decode(Answer.self, from: data).answer
+    }
+
+    /// The client for the saved connection, if JARVIS has been connected.
+    static func saved() -> JarvisClient? {
+        guard let server = UserDefaults.standard.string(forKey: "jarvis.server"),
+              let url = JarvisView.serverURL(server),
+              let token = JarvisCredentials.read(), !token.isEmpty else { return nil }
+        return JarvisClient(baseURL: url, token: token)
+    }
+
     func submit(_ prompt: String, to route: Route, conversation: Int = 1) async throws {
         _ = try await request(route.rawValue, body: ["prompt": prompt, "conversation": conversation])
     }
