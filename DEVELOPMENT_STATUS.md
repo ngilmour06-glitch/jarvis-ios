@@ -33,6 +33,19 @@ Safari extension on device, TestFlight install) are marked "needs device".
   Copilot into JARVIS, now done) and Grok's audit (addressed: tests, docs,
   rate limiting, voice; still open: structured memory, polling, pinning).
 
+### 2026-11-29
+- Item 6: streaming replies (`/chat/stream`, SSE) with live typing in the app
+  and fallback for older servers. ✅ CI.
+- Item 7: inline Markdown in chat bubbles. ✅ CI.
+- Structured memory (Grok): `memories` table, "Remember that …" in chat,
+  Memory screen to add/delete. ✅ CI.
+- Polling backs off from 5 s to 30 s when nothing changes (Grok). ✅ CI.
+- Item 14: storage layer with SQLite and Postgres stores; Vercel entry
+  (`Backend/api/jarvis.mjs`, `vercel.json`), `/health`, DEPLOY.md. Backend
+  tests run against both stores in CI (PGlite for Postgres). ✅ CI.
+- Item 18: App Intents — "Ask JARVIS" and "Send task to JARVIS in Safari"
+  for Siri, Shortcuts and the Action button. ✅ CI build. 📱 needs device.
+
 ## Blockers
 - TestFlight with the extension needs a provisioning profile for
   com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
@@ -40,8 +53,11 @@ Safari extension on device, TestFlight install) are marked "needs device".
   second profile exists.
 - Safari extension profile and App Group need Noah's approval (blocks 15).
 - kat-app is attached read-only; refreshing the release snapshot needs write.
-- No deployed backend (blocks end-to-end chat testing on device).
+- No deployed backend. Code is ready for Vercel + Supabase; creating the
+  Supabase project and Vercel project needs Noah's explicit OK, and Noah must
+  set OPENAI_API_KEY, COPILOT_TOKEN and DATABASE_URL himself.
 
 ## Next
-- Confirm extension bundling in CI, then streaming replies (item 6),
-  Markdown (7), App Intents (18), structured memory (Grok).
+- Deploy backend once approved, then refresh the kat-app release snapshot
+  (app-only until the extension profile exists) and upload to TestFlight.
+- Share extension (19), widget (20), PrivacyInfo.xcprivacy (23).
