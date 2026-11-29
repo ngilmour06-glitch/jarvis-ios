@@ -210,7 +210,7 @@ struct JarvisView: View {
             do {
                 try await client.submit(text, to: route, conversation: conversationID)
                 if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == text { prompt = "" }
-                if route == .task { status = "Queued. Open the JARVIS panel in Safari and tap Run here." }
+                if route == .task { status = "Queued. In Safari, open JARVIS from the Extensions menu and tap Run from JARVIS." }
                 await refresh(client)
             } catch { status = error.localizedDescription }
         }

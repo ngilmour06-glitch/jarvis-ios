@@ -49,6 +49,14 @@ jobs:
             CODE_SIGNING_ALLOWED=NO test > build/xcodebuild.log 2>&1 || status=$?
           grep -E "error:|Test Case .*(passed|failed)|Executed|\*\* TEST" build/xcodebuild.log | tail -60
           exit $status
+      - name: Check the Safari extension is bundled
+        run: |
+          set -euo pipefail
+          appex=build/simulator/Build/Products/Debug-iphonesimulator/Jarvis.app/PlugIns/JarvisSafari.appex
+          for f in manifest.json background.js page.js settings.html settings.js icons/icon-128.png; do
+            test -f "$appex/$f" || { echo "Missing $f in $appex"; ls -R "$appex"; exit 1; }
+          done
+          /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$appex/Info.plist"
       - name: Launch JARVIS
         run: |
           set -euo pipefail

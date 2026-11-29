@@ -74,6 +74,11 @@ export function createJarvis({token, apiKey, database, request = fetch}) {
       if (!validConversation(id)) return reply(404,{error:'Conversation not found'});
       return reply(200,{messages:recent.all(id).reverse()});
     }
+    if (path === '/tasks' && req.method === 'GET') {
+      const tasks = db.prepare(`SELECT id,text AS prompt,state,conversation FROM messages
+        WHERE state='queued' OR (state='running' AND expires<?) ORDER BY id LIMIT 20`).all(Date.now());
+      return reply(200,{tasks});
+    }
     if (path === '/conversations' && req.method === 'GET') {
       return reply(200,{conversations:list.all()});
     }

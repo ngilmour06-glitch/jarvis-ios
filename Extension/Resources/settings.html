@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS Settings</title>
+<style>
+body{font:17px system-ui;background:#0a1220;color:#eef3ff;margin:32px auto;width:min(90%,580px)}
+input,button{box-sizing:border-box;font:inherit;border:1px solid #596a85;border-radius:10px;padding:12px}
+input{display:block;width:100%;margin:7px 0 18px;background:#1c2636;color:white}
+button{background:#9bdeff;color:#14223a;font-weight:bold}
+</style>
+<h1>JARVIS</h1>
+<p>Use the same server address and token as the JARVIS app. When you run a task, text from pages JARVIS reads is sent to your server.</p>
+<form>
+<label for="endpoint">JARVIS server address</label>
+<input id="endpoint" type="url" placeholder="https://your-jarvis-server.example" required>
+<label for="token">Server access token</label>
+<input id="token" type="password" autocomplete="off" required>
+<button>Save settings</button>
+</form>
+<p id="status" role="status"></p>
+<script src="settings.js"></script>
+</html>

@@ -12,6 +12,8 @@ targets:
     platform: iOS
     sources:
       - App
+    dependencies:
+      - target: JarvisSafari
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.noahgilmour.jarvis
@@ -24,6 +26,27 @@ targets:
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "JARVIS listens when you tap the microphone button so you can talk instead of type."
         INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "JARVIS turns your speech into text so it can answer you."
         SWIFT_VERSION: "5.0"
+  JarvisSafari:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extension/Handler
+      - path: Extension/Resources
+        buildPhase: resources
+        excludes:
+          - "icons/**"
+      - path: Extension/Resources/icons
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.noahgilmour.jarvis.safari
+        INFOPLIST_FILE: Extension/Info.plist
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: JARVIS
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SKIP_INSTALL: YES
   JarvisTests:
     type: bundle.unit-test
     platform: iOS

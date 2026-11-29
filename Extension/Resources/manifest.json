@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "JARVIS",
+  "version": "0.2.0",
+  "description": "JARVIS in Safari: read pages, run queued tasks, and act across tabs with your approval.",
+  "permissions": [
+    "storage",
+    "tabs",
+    "scripting",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://*/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Open JARVIS"
+  },
+  "options_ui": {
+    "page": "settings.html"
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "64": "icons/icon-64.png",
+    "128": "icons/icon-128.png",
+    "256": "icons/icon-256.png",
+    "512": "icons/icon-512.png"
+  }
+}

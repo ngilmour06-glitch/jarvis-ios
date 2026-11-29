@@ -149,3 +149,18 @@ test('an existing database keeps its history in the main conversation', async ()
     rmSync(dir, {recursive: true, force: true});
   }
 });
+
+test('queued tasks are listed across conversations until claimed', async () => {
+  const app = await start();
+  try {
+    const post = (path, body) => fetch(app.base + path, {method: 'POST', headers: auth, body: JSON.stringify(body)});
+    const thread = await (await post('/conversations', {})).json();
+    const a = await (await post('/task', {prompt: 'Task A'})).json();
+    await post('/task', {prompt: 'Task B', conversation: thread.id});
+    let {tasks} = await (await fetch(app.base + '/tasks', {headers: auth})).json();
+    assert.deepEqual(tasks.map(t => t.prompt), ['Task A', 'Task B']);
+    await post('/claim', {id: a.id});
+    ({tasks} = await (await fetch(app.base + '/tasks', {headers: auth})).json());
+    assert.deepEqual(tasks.map(t => t.prompt), ['Task B']);
+  } finally { await app.close(); }
+});
