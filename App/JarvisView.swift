@@ -298,6 +298,7 @@ struct JarvisView: View {
 }
 
 private struct ConnectionView: View {
+    static let defaultServer = "https://jarvis-backend-sage.vercel.app"
     @State var endpoint: String
     @State var token: String
     var save: (URL, String) throws -> Void
@@ -308,13 +309,30 @@ private struct ConnectionView: View {
     var body: some View {
         NavigationStack {
             Form {
-                TextField("HTTPS server URL", text: $endpoint)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
-                SecureField("Server access token", text: $token)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                if !status.isEmpty { Text(status) }
-                Button(busy ? "Connecting…" : "Connect") { connect() }.disabled(busy)
+                Section {
+                    TextField("HTTPS server URL", text: $endpoint)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    SecureField("Server access token", text: $token)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                    if !status.isEmpty { Text(status) }
+                    Button(busy ? "Connecting…" : "Connect") { connect() }.disabled(busy)
+                } header: {
+                    Text("Server")
+                } footer: {
+                    Text("The token is the COPILOT_TOKEN you set on the server. It's stored only in this iPhone's Keychain.")
+                }
+                Section("Safari") {
+                    Label("Settings → Apps → Safari → Extensions → JARVIS → turn on, and allow All Websites.", systemImage: "safari")
+                    Label("In Safari, tap the page menu (puzzle icon) → JARVIS → Settings, and enter the same server and token.", systemImage: "gearshape")
+                    Label("Queue a task here with Send to Safari, then tap Run from JARVIS in the Safari panel.", systemImage: "play.circle")
+                }
+                Section("Siri and Shortcuts") {
+                    Label("Say “Ask JARVIS” or add Ask JARVIS to the Action button in Settings.", systemImage: "waveform")
+                    Label("Say “Remember that …” in any chat to add to JARVIS's memory.", systemImage: "brain")
+                }
             }
+            .font(.callout)
+            .onAppear { if endpoint.isEmpty { endpoint = Self.defaultServer } }
             .navigationTitle("Connection")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
             .interactiveDismissDisabled(busy)
