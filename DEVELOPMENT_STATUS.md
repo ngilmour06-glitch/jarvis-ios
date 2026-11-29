@@ -53,9 +53,9 @@ Safari extension on device, TestFlight install) are marked "needs device".
   second profile exists.
 - Safari extension profile and App Group need Noah's approval (blocks 15).
 - kat-app is attached read-only; refreshing the release snapshot needs write.
-- No deployed backend. Code is ready for Vercel + Supabase; creating the
-  Supabase project and Vercel project needs Noah's explicit OK, and Noah must
-  set OPENAI_API_KEY, COPILOT_TOKEN and DATABASE_URL himself.
+- Backend deployed to https://jarvis-backend-sage.vercel.app (✅ responds;
+  returns 503 "not configured"). Waiting on Noah to set OPENAI_API_KEY,
+  COPILOT_TOKEN and DATABASE_URL in Vercel; then redeploy and verify /health.
 
 ## Next
 - Deploy backend once approved, then refresh the kat-app release snapshot

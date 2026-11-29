@@ -5,6 +5,15 @@ Hosted setup: **Vercel** runs the server (`Backend/api/jarvis.mjs`) and
 own `jarvis` schema (not exposed through Supabase's public REST API). Tables
 are created automatically on first request.
 
+## Live setup (created 2026-11-29)
+
+- Vercel project **jarvis-backend** → https://jarvis-backend-sage.vercel.app
+  (root `Backend`, Node 24, deployed from `jarvis-dev`). Vercel login applies
+  to preview builds only; production is protected by the JARVIS token.
+- Supabase project **jarvis** (ref `vbweihdysvsicundqqfe`, us-east-2, free),
+  in the Nightshift organization, separate from Nightshift's data.
+- Remaining: set the three variables below, then redeploy.
+
 ## Environment variables (Vercel → Project → Settings → Environment Variables)
 
 | Name | What it is | Who sets it |
