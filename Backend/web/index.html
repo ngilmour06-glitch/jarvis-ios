@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JARVIS</title>
+<style>
+:root{color-scheme:dark;font:16px system-ui;color:#ecf5ff;background:#080e16}
+body{max-width:740px;margin:auto;padding:36px 20px}
+header{border-bottom:1px solid #253847;margin-bottom:24px}
+h1{letter-spacing:.22em;font-weight:600;font-size:25px}
+label{display:block;margin:12px 0 6px;color:#b9cbdb}
+input,textarea,button{font:inherit;border:1px solid #36516a;border-radius:8px;padding:10px}
+input,textarea{box-sizing:border-box;width:100%;background:#101c29}
+button{background:#bbdfff;color:#071a2a;font-weight:650;cursor:pointer;margin-top:9px}
+button+button{background:#122439;color:#deefff}
+article{border:1px solid #263b51;background:#101a26;padding:14px;border-radius:13px;margin:10px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+#status{color:#bbdfff;min-height:1.5em}
+</style>
+<header><h1>JARVIS</h1></header>
+<form id="access">
+<label for="token">Server access token</label>
+<input id="token" type="password" autocomplete="off" required>
+<button>Connect</button>
+</form>
+<main hidden>
+<section id="messages" aria-label="Conversation"></section>
+<form id="chat">
+<label for="prompt">Message</label>
+<textarea id="prompt" rows="3" maxlength="4000" required placeholder="Ask JARVIS or send a task to Safari"></textarea>
+<button name="route" value="/chat">Send message</button>
+<button name="route" value="/task">Send to Safari</button>
+</form>
+</main>
+<p id="status" role="status"></p>
+<script src="/app.js" defer></script>
+</html>
