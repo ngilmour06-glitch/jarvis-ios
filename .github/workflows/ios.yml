@@ -13,4 +13,32 @@ jobs:
       - run: |
           scripts/ci/install_xcodegen.sh
           build/tools/xcodegen/bin/xcodegen generate
-          xcodebuild -quiet -project Jarvis.xcodeproj -scheme Jarvis -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -quiet -project Jarvis.xcodeproj -scheme Jarvis -destination 'generic/platform=iOS Simulator' -derivedDataPath build/simulator CODE_SIGNING_ALLOWED=NO build
+      - name: Launch JARVIS
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          groups = json.load(sys.stdin)["devices"]
+          for runtime in sorted(groups, key=lambda key: tuple(int(n) for n in key.split("iOS-")[-1].split("-")) if "iOS-" in key else (), reverse=True):
+              for device in groups[runtime]:
+                  if device["name"].startswith("iPhone"):
+                      print(device["udid"])
+                      sys.exit(0)
+          sys.exit("No iPhone simulator available")
+          ')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl status_bar "$device" override --time '9:41' --batteryState charged --batteryLevel 100
+          xcrun simctl install "$device" build/simulator/Build/Products/Debug-iphonesimulator/Jarvis.app
+          xcrun simctl launch "$device" com.noahgilmour.jarvis
+          sleep 3
+          mkdir -p build/preview
+          xcrun simctl io "$device" screenshot build/preview/JARVIS-welcome.png
+          xcrun simctl terminate "$device" com.noahgilmour.jarvis
+      - name: Save welcome screen
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: jarvis-iphone-preview
+          path: build/preview/JARVIS-welcome.png
+          if-no-files-found: error
