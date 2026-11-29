@@ -2,6 +2,9 @@ import SwiftUI
 
 struct JarvisView: View {
     @AppStorage("jarvis.server") private var server = ""
+    @AppStorage("jarvis.conversation") private var conversationID = 1
+    @State private var conversations: [JarvisConversation] = []
+    @State private var threads = false
     @State private var token = JarvisCredentials.read() ?? ""
     @State private var messages: [JarvisMessage] = []
     @State private var prompt = ""
@@ -54,15 +57,25 @@ struct JarvisView: View {
                 token = value
                 server = endpoint.absoluteString
                 messages = []
+                conversationID = 1
                 status = "Connected."
             }
         }
-        .task(id: "\(server)|\(token)|\(scenePhase)") {
+        .sheet(isPresented: $threads) {
+            if let client {
+                ConversationsView(client: client, selected: conversationID) { id in
+                    if id != conversationID { messages = []; status = "" }
+                    conversationID = id
+                }
+            }
+        }
+        .task(id: "\(server)|\(token)|\(scenePhase)|\(conversationID)") {
             if reduceMotion { revealed = true }
             else { withAnimation(.easeOut(duration: 0.8)) { revealed = true } }
             guard scenePhase == .active, let client else { return }
             while !Task.isCancelled {
                 await refresh(client)
+                await loadTitles(client)
                 try? await Task.sleep(for: .seconds(5))
             }
         }
@@ -70,9 +83,21 @@ struct JarvisView: View {
 
     private var header: some View {
         HStack {
-            Text("JARVIS")
-                .font(.system(.headline, design: .monospaced))
-                .tracking(5)
+            Button { threads = true } label: {
+                Image(systemName: "list.bullet")
+                    .frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Conversations")
+            .disabled(busy || client == nil)
+            Spacer()
+            VStack(spacing: 2) {
+                Text("JARVIS")
+                    .font(.system(.headline, design: .monospaced))
+                    .tracking(5)
+                if let title = currentTitle {
+                    Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
             Spacer()
             Button { settings = true } label: {
                 Image(systemName: "slider.horizontal.3")
@@ -152,7 +177,7 @@ struct JarvisView: View {
         Task {
             defer { busy = false }
             do {
-                try await client.submit(text, to: route)
+                try await client.submit(text, to: route, conversation: conversationID)
                 if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == text { prompt = "" }
                 if route == .task { status = "Queued. Open the JARVIS panel in Safari and tap Run here." }
                 await refresh(client)
@@ -160,10 +185,20 @@ struct JarvisView: View {
         }
     }
 
+    private var currentTitle: String? {
+        conversations.first { $0.id == conversationID }?.title
+    }
+
+    @MainActor private func loadTitles(_ client: JarvisClient) async {
+        if let latest = try? await client.conversations(), !Task.isCancelled { conversations = latest }
+    }
+
     @MainActor private func refresh(_ client: JarvisClient) async {
         do {
-            let latest = try await client.conversation()
+            let latest = try await client.conversation(conversationID)
             if !Task.isCancelled { messages = latest }
+        } catch JarvisError.notFound where conversationID != 1 {
+            conversationID = 1
         } catch {
             if !Task.isCancelled && status.isEmpty { status = error.localizedDescription }
         }
@@ -216,6 +251,91 @@ private struct ConnectionView: View {
                 _ = try await JarvisClient(baseURL: url, token: value).conversation()
                 try save(url, value)
                 dismiss()
+            } catch { status = error.localizedDescription }
+        }
+    }
+}
+
+private struct ConversationsView: View {
+    let client: JarvisClient
+    let selected: Int
+    var choose: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var items: [JarvisConversation] = []
+    @State private var status = ""
+    @State private var renaming: JarvisConversation?
+    @State private var newTitle = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !status.isEmpty { Text(status).foregroundStyle(.secondary) }
+                ForEach(items) { item in
+                    Button {
+                        choose(item.id)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(item.title).lineLimit(1)
+                            Spacer()
+                            if item.id == selected { Image(systemName: "checkmark") }
+                        }
+                    }
+                    .swipeActions {
+                        if item.id != 1 {
+                            Button("Remove", role: .destructive) { remove(item) }
+                        }
+                        Button("Rename") { newTitle = item.title; renaming = item }
+                    }
+                }
+            }
+            .navigationTitle("Conversations")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { create() } label: { Image(systemName: "square.and.pencil") }
+                        .accessibilityLabel("New conversation")
+                }
+            }
+            .alert("Rename", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+                TextField("Title", text: $newTitle)
+                Button("Save") { if let item = renaming { rename(item) } }
+                Button("Cancel", role: .cancel) {}
+            }
+            .task { await load() }
+        }
+    }
+
+    @MainActor private func load() async {
+        do { items = try await client.conversations() }
+        catch { status = "This server has one conversation. Update the backend for more." }
+    }
+
+    @MainActor private func create() {
+        Task {
+            do {
+                let item = try await client.createConversation()
+                choose(item.id)
+                dismiss()
+            } catch { status = error.localizedDescription }
+        }
+    }
+
+    @MainActor private func rename(_ item: JarvisConversation) {
+        let title = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty else { return }
+        Task {
+            do { try await client.rename(item.id, to: title); await load() }
+            catch { status = error.localizedDescription }
+        }
+    }
+
+    @MainActor private func remove(_ item: JarvisConversation) {
+        Task {
+            do {
+                try await client.archive(item.id)
+                if item.id == selected { choose(1) }
+                await load()
             } catch { status = error.localizedDescription }
         }
     }

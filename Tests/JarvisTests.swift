@@ -40,3 +40,20 @@ final class ErrorTextTests: XCTestCase {
         XCTAssertTrue(JarvisError.keychain(-25300).errorDescription?.contains("-25300") == true)
     }
 }
+
+final class ClientURLTests: XCTestCase {
+    func testBuildsRouteAndQuery() throws {
+        let base = try XCTUnwrap(URL(string: "https://jarvis.example.com"))
+        let url = JarvisClient.url(base: base, path: "conversation", query: [URLQueryItem(name: "id", value: "7")])
+        XCTAssertEqual(url?.absoluteString, "https://jarvis.example.com/conversation?id=7")
+        XCTAssertEqual(JarvisClient.url(base: base, path: "conversations/rename", query: [])?.path,
+                       "/conversations/rename")
+    }
+
+    func testDecodesConversationList() throws {
+        let json = #"{"conversations":[{"id":1,"title":"Main","updated":1}]}"#
+        struct Response: Decodable { let conversations: [JarvisConversation] }
+        let list = try JSONDecoder().decode(Response.self, from: Data(json.utf8)).conversations
+        XCTAssertEqual(list.first?.title, "Main")
+    }
+}
