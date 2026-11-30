@@ -41,7 +41,10 @@ final class VoiceInput: ObservableObject {
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
-            if recognizer.supportsOnDeviceRecognition { request.requiresOnDeviceRecognition = true }
+            // Prefer on-device, but let Apple's servers help if the on-device model isn't ready.
+            request.requiresOnDeviceRecognition = false
+            request.addsPunctuation = true
+            request.taskHint = .dictation
             self.request = request
             transcript = ""
 
@@ -59,10 +62,17 @@ final class VoiceInput: ObservableObject {
             try engine.start()
             listening = true
 
+            let started = Date()
             task = Self.recognize(with: recognizer, request: request) { [weak self] text, done in
                 guard let self else { return }
                 if let text { self.transcript = text }
-                if done { self.stop() }
+                if done {
+                    // Failing straight away (not after silence) means the mic or recognizer isn't working.
+                    if self.transcript.isEmpty && Date().timeIntervalSince(started) < 1.5 {
+                        self.problem = "I couldn't hear you. Check that the microphone isn't in use by another app, then tap me again."
+                    }
+                    self.stop()
+                }
             }
         } catch {
             problem = "Couldn't start listening: \(error.localizedDescription)"

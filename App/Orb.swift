@@ -373,7 +373,14 @@ struct OrbHomeView: View {
         mood = .speaking
         let next = {
             speakingLine = nil
-            if talking { listen() } else { mood = .idle }
+            if talking {
+                listen()
+            } else {
+                mood = .idle
+                if greeting && client == nil {
+                    voiceOut.speak("I'm not connected yet, sir. Tap me to connect.")
+                }
+            }
         }
         if greeting { voiceOut.greet(using: client, then: next) } else { voiceOut.speak(spoken, using: client, then: next) }
     }
@@ -385,6 +392,9 @@ struct OrbHomeView: View {
         greetedAt = Date()
         talking = client != nil
         say("Hello, sir.", greeting: true)
+        if client == nil {
+            notice = "Not connected yet. Tap the orb to connect."
+        }
     }
 
     private func endConversation() {

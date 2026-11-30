@@ -194,6 +194,9 @@ struct BrowserAgentView: View {
                     .onChange(of: voiceOut.progress) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
                 }
             }
+            if !voiceIn.problem.isEmpty {
+                Text(voiceIn.problem).font(.caption).foregroundStyle(.orange)
+            }
             if !agent.step.isEmpty {
                 Label(agent.step, systemImage: "sparkles").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
