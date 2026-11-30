@@ -107,6 +107,9 @@ Safari extension on device, TestFlight install) are marked "needs device".
 - **TestFlight build 9**: app + Safari extension + widgets, auto-added to
   JARVIS Internal.
 
+- Orb greets with "Hello, sir." on every open (natural voice, cached on the
+  phone), then listens. **TestFlight build 10**, auto-added to JARVIS Internal.
+
 ## Open items (not blocking daily use)
 - Supabase free tier pauses after ~7 days without traffic; free tier has no
   downloadable backups.
