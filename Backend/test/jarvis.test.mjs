@@ -286,3 +286,22 @@ test('MCP connector: secret path, tools, ask, queue and check a task', async () 
     assert.equal((await fetch(url)).status, 405);
   } finally { await app.close(); }
 });
+
+test('speak returns audio from the speech model and checks length', async () => {
+  const calls = [];
+  const app = await start({calls, request: async (url, init) => {
+    calls.push({url, body: JSON.parse(init.body)});
+    return new Response(new Uint8Array([0x49, 0x44, 0x33, 1, 2, 3]), {status: 200, headers: {'Content-Type': 'audio/mpeg'}});
+  }});
+  try {
+    const post = body => fetch(app.base + '/speak', {method: 'POST', headers: auth, body: JSON.stringify(body)});
+    const res = await post({text: 'Good evening, sir.'});
+    assert.equal(res.status, 200);
+    assert.equal(res.headers.get('content-type'), 'audio/mpeg');
+    assert.deepEqual([...new Uint8Array(await res.arrayBuffer())].slice(0, 3), [0x49, 0x44, 0x33]);
+    assert.match(calls[0].url, /audio\/speech$/);
+    assert.equal(calls[0].body.voice, 'fable');
+    assert.equal((await post({text: ''})).status, 400);
+    assert.equal((await post({text: 'a'.repeat(2001)})).status, 400);
+  } finally { await app.close(); }
+});

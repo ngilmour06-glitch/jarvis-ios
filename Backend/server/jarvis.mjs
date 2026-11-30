@@ -151,7 +151,7 @@ export function createHandler({token, apiKey, store, request = fetch, model = pr
       if (!failureLimit(client)) return reply(429,{error:'Too many attempts. Wait a minute.'});
       return reply(401,{error:'Invalid access token'});
     }
-    if (['/chat','/chat/stream','/plan'].includes(path) && req.method === 'POST' && !modelLimit(client)) {
+    if (['/chat','/chat/stream','/plan','/speak'].includes(path) && req.method === 'POST' && !modelLimit(client)) {
       return reply(429,{error:'JARVIS is getting a lot of requests. Wait a minute.'});
     }
 
@@ -187,6 +187,23 @@ export function createHandler({token, apiKey, store, request = fetch, model = pr
         if (!body || typeof body !== 'object') throw new Error();
       } catch { return reply(400,{error:'Invalid request'}); }
 
+      if (path === '/speak') {
+        const words = typeof body.text === 'string' ? body.text.trim() : '';
+        if (!words || words.length > 2000) return reply(400,{error:'Send 1 to 2,000 characters to speak.'});
+        const audio = await request('https://api.openai.com/v1/audio/speech',{
+          method:'POST', headers:{Authorization:'Bearer ' + apiKey,'Content-Type':'application/json'},
+          body:JSON.stringify({
+            model:process.env.OPENAI_TTS_MODEL || 'gpt-4o-mini-tts',
+            voice:process.env.OPENAI_VOICE || 'fable',
+            input:words, response_format:'mp3',
+            instructions:'Speak as a calm, articulate British male assistant: measured pace, warm and quietly confident, with a hint of dry wit. Clear diction, never rushed.'
+          }), signal:AbortSignal.timeout(30000)
+        });
+        if (!audio.ok) return reply(502,{error:'Speech request failed'});
+        const bytes = Buffer.from(await audio.arrayBuffer());
+        res.writeHead(200,{'Content-Type':'audio/mpeg','Content-Length':bytes.length,'Cache-Control':'no-store'});
+        return res.end(bytes);
+      }
       if (path === '/memories') {
         const text = cleanTitle(typeof body.text === 'string' ? body.text : '').slice(0, 300);
         if (!text) return reply(400,{error:'Enter something to remember.'});

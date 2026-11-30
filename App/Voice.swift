@@ -122,8 +122,13 @@ final class VoiceInput: ObservableObject {
 
 /// Reads JARVIS replies aloud in the best British male voice on the device.
 @MainActor
-final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
     @Published private(set) var speaking = false
+    /// Loudness 0...1 of the natural voice while it plays, for the orb.
+    @Published private(set) var level: Float = 0
+    private var player: AVAudioPlayer?
+    private var meter: Timer?
+    private var fetch: Task<Void, Never>?
     /// Bumps on every spoken word, so the orb can pulse with speech.
     @Published private(set) var beat = 0
     private let synthesizer = AVSpeechSynthesizer()
@@ -134,11 +139,29 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         synthesizer.delegate = self
     }
 
-    func speak(_ text: String, then: (() -> Void)? = nil) {
+    /// Speaks with the natural (OpenAI) voice when a client is given and the setting is on,
+    /// otherwise, or if that fails, with the best British system voice.
+    func speak(_ text: String, using client: JarvisClient? = nil, then: (() -> Void)? = nil) {
         let clean = Self.plain(text)
+        halt()
         guard !clean.isEmpty else { then?(); return }
-        synthesizer.stopSpeaking(at: .immediate)
         finished = then
+        speaking = true
+        let natural = UserDefaults.standard.object(forKey: "jarvis.naturalVoice") as? Bool ?? true
+        guard natural, let client else { system(clean); return }
+        fetch = Task { @MainActor in
+            do {
+                let audio = try await client.speech(clean)
+                guard !Task.isCancelled, speaking else { return }
+                try play(audio)
+            } catch {
+                guard !Task.isCancelled, speaking else { return }
+                system(clean)
+            }
+        }
+    }
+
+    private func system(_ clean: String) {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
         let utterance = AVSpeechUtterance(string: clean)
@@ -146,14 +169,56 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
         utterance.pitchMultiplier = 0.92
         utterance.postUtteranceDelay = 0.05
-        speaking = true
         synthesizer.speak(utterance)
+    }
+
+    private func play(_ audio: Data) throws {
+        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+        try AVAudioSession.sharedInstance().setActive(true)
+        let player = try AVAudioPlayer(data: audio)
+        player.delegate = self
+        player.isMeteringEnabled = true
+        self.player = player
+        guard player.play() else { throw JarvisError.invalidResponse }
+        meter = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.updateMeter() }
+        }
+    }
+
+    private func updateMeter() {
+        guard let player, player.isPlaying else { level = 0; return }
+        player.updateMeters()
+        let power = player.averagePower(forChannel: 0)      // -160...0 dB
+        level = max(0, min(1, (power + 45) / 40))
+    }
+
+    /// Stops any audio without clearing what happens next.
+    private func halt() {
+        fetch?.cancel(); fetch = nil
+        meter?.invalidate(); meter = nil
+        player?.stop(); player = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        level = 0
+    }
+
+    private func done() {
+        meter?.invalidate(); meter = nil
+        player = nil
+        level = 0
+        speaking = false
+        let next = finished
+        finished = nil
+        next?()
     }
 
     func stop() {
         finished = nil
-        synthesizer.stopSpeaking(at: .immediate)
+        halt()
         speaking = false
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor in self.done() }
     }
 
     /// Daniel (en-GB) at the best installed quality, else any British male voice.
@@ -179,17 +244,10 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor in
-            self.speaking = false
-            let next = self.finished
-            self.finished = nil
-            next?()
-        }
+        Task { @MainActor in self.done() }
     }
 
-    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.speaking = false }
-    }
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {}
 
     /// Strips Markdown symbols so they aren't read out.
     nonisolated static func plain(_ text: String) -> String {

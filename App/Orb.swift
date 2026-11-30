@@ -81,7 +81,7 @@ struct OrbView: View {
         case .idle: return 1 + 0.035 * CGFloat(sin(t * 1.3))
         case .listening: return 1 + 0.06 * CGFloat(sin(t * 3)) * 0.3 + 0.32 * level
         case .thinking: return 0.94 + 0.03 * CGFloat(sin(t * 5))
-        case .speaking: return 1.02 + 0.09 * CGFloat(pulse) + 0.02 * CGFloat(sin(t * 9))
+        case .speaking: return 1.02 + 0.09 * CGFloat(pulse) + 0.22 * level + 0.015 * CGFloat(sin(t * 9))
         }
     }
 
@@ -90,7 +90,7 @@ struct OrbView: View {
         case .idle: return 0.65 + 0.15 * sin(t * 1.3)
         case .listening: return 0.8 + 0.6 * Double(level)
         case .thinking: return 0.75 + 0.2 * sin(t * 4)
-        case .speaking: return 0.9 + 0.5 * pulse
+        case .speaking: return 0.9 + 0.5 * pulse + 0.5 * Double(level)
         }
     }
 
@@ -139,7 +139,7 @@ struct OrbHomeView: View {
                 }
                 .padding(.horizontal, 24).padding(.top, 8)
                 Spacer()
-                OrbView(mood: mood, level: CGFloat(voiceIn.level), beat: voiceOut.beat)
+                OrbView(mood: mood, level: CGFloat(mood == .speaking ? voiceOut.level : voiceIn.level), beat: voiceOut.beat)
                     .contentShape(Circle())
                     .onTapGesture { tapOrb() }
                     .onLongPressGesture(minimumDuration: 0.6) { endConversation() }
@@ -275,7 +275,7 @@ struct OrbHomeView: View {
                 return
             }
             mood = .speaking
-            voiceOut.speak(answer) {
+            voiceOut.speak(answer, using: client) {
                 if talking { listen() } else { mood = .idle }
             }
         }

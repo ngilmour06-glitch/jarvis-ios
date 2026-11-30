@@ -8,6 +8,7 @@ struct JarvisView: View {
     @State private var conversations: [JarvisConversation] = []
     @State private var threads = false
     @AppStorage("jarvis.speak") private var speakReplies = false
+    @AppStorage("jarvis.naturalVoice") private var naturalVoice = true
     @State private var spokenID: Int?
     @StateObject private var voiceIn = VoiceInput()
     @StateObject private var voiceOut = VoiceOutput()
@@ -144,6 +145,7 @@ struct JarvisView: View {
                 Button { browser = BrowserLaunch(goal: nil) } label: { Label("JARVIS Browser", systemImage: "globe") }
                     .disabled(client == nil)
                 Toggle(isOn: $speakReplies) { Label("Read replies aloud", systemImage: "speaker.wave.2") }
+                Toggle(isOn: $naturalVoice) { Label("Natural voice", systemImage: "waveform.badge.mic") }
                 Button { settings = true } label: { Label("Connection & help", systemImage: "gearshape") }
             } label: {
                 Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
@@ -332,7 +334,7 @@ struct JarvisView: View {
         defer { spokenID = max(spokenID ?? 0, newest) }
         guard !skip, speakReplies, let spokenID, newest > spokenID,
               let reply = messages.last(where: { $0.id == newest }) else { return }
-        voiceOut.speak(reply.text)
+        voiceOut.speak(reply.text, using: client)
     }
 
     private var currentTitle: String? {

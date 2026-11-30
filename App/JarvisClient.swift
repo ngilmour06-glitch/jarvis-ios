@@ -151,6 +151,11 @@ struct JarvisClient: Sendable {
         try JSONDecoder().decode(PlanAction.self, from: try await request("plan", body: body, timeout: 40))
     }
 
+    /// Natural-sounding speech (MP3) for a reply.
+    func speech(_ text: String) async throws -> Data {
+        try await request("speak", body: ["text": String(text.prefix(2000))], timeout: 40)
+    }
+
     func memories() async throws -> [JarvisMemory] {
         struct Response: Decodable { let memories: [JarvisMemory] }
         return try JSONDecoder().decode(Response.self, from: try await request("memories")).memories
