@@ -3,9 +3,16 @@ const token = document.querySelector('#token');
 const feedback = document.querySelector('#status');
 
 (async () => {
-  const config = await browser.storage.local.get(['endpoint', 'token']);
+  const config = await browser.storage.local.get(['endpoint', 'token', 'pairing']);
   endpoint.value = config.endpoint || '';
   token.value = config.token || '';
+  const pairing = config.pairing;
+  if (pairing && Date.now() - pairing.at < 5 * 60 * 1000) {
+    endpoint.value = pairing.server;
+    token.value = pairing.token;
+    feedback.textContent = 'The JARVIS app sent these settings for ' + pairing.server + '. Tap Save to confirm.';
+  }
+  if (pairing) await browser.storage.local.remove('pairing');
 })().catch(() => { feedback.textContent = 'Could not load settings.'; });
 
 document.querySelector('form').addEventListener('submit', async event => {

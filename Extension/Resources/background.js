@@ -202,6 +202,15 @@ api.runtime.onMessage.addListener((message, sender) => {
         return api.tabs.update(message.id, {active: true}).then(() => true);
       }
       break;
+    case 'pair': {
+      // From pair.js on the server's own page. Held briefly until confirmed in settings.
+      if (!sender.tab || typeof message.server !== 'string' || typeof message.token !== 'string') return false;
+      let origin;
+      try { origin = new URL(message.server); } catch { return false; }
+      if (origin.protocol !== 'https:' || message.token.length < 32 || message.token.length > 512) return false;
+      return api.storage.local.set({pairing: {server: origin.origin, token: message.token, at: Date.now()}})
+        .then(() => api.runtime.openOptionsPage()).then(() => true);
+    }
     case 'settings':
       return api.runtime.openOptionsPage().then(() => true);
   }

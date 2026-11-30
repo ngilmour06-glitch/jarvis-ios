@@ -370,6 +370,20 @@ struct JarvisView: View {
         return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 
+    /// Link that lets the Safari extension pick up the server and token (fragment only, never sent to a server).
+    static func pairingLink(server: String, token: String) -> URL? {
+        let secret = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let base = serverURL(server), secret.count >= 32,
+              let json = try? JSONSerialization.data(withJSONObject: ["server": base.absoluteString, "token": secret]) else { return nil }
+        let code = json.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        var parts = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        parts?.path = "/"
+        parts?.fragment = "jarvis-pair=" + code
+        return parts?.url
+    }
+
     static func serverURL(_ value: String) -> URL? {
         guard let parts = URLComponents(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
               parts.scheme == "https", let host = parts.host, !host.isEmpty,
@@ -405,7 +419,14 @@ private struct ConnectionView: View {
                 }
                 Section("Safari") {
                     Label("Settings → Apps → Safari → Extensions → JARVIS → turn on, and allow All Websites.", systemImage: "safari")
-                    Label("In Safari, tap the page menu (puzzle icon) → JARVIS → Settings, and enter the same server and token.", systemImage: "gearshape")
+                    if let link = JarvisView.pairingLink(server: endpoint, token: token) {
+                        Button {
+                            UIApplication.shared.open(link)
+                        } label: { Label("Set up Safari panel", systemImage: "link.badge.plus") }
+                        Text("Opens Safari; JARVIS's settings appear filled in. Tap Save.").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Label("In Safari, tap the page menu (puzzle icon) → JARVIS → Settings, and enter the same server and token.", systemImage: "gearshape")
+                    }
                     Label("Queue a task here with Send to Safari, then tap Run from JARVIS in the Safari panel.", systemImage: "play.circle")
                 }
                 if let url = JarvisView.serverURL(endpoint), token.trimmingCharacters(in: .whitespaces).count >= 32 {
@@ -424,6 +445,7 @@ private struct ConnectionView: View {
                 }
                 Section("Siri and Shortcuts") {
                     Label("Say “Ask JARVIS” or add Ask JARVIS to the Action button in Settings.", systemImage: "waveform")
+                    Label("Share sheet: in Shortcuts, make a shortcut that receives text or URLs from the share sheet and runs Ask JARVIS with it.", systemImage: "square.and.arrow.up")
                     Label("Say “Remember that …” in any chat to add to JARVIS's memory.", systemImage: "brain")
                 }
             }

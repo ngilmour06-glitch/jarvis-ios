@@ -115,3 +115,21 @@ final class VoiceChoiceTests: XCTestCase {
         }
     }
 }
+
+final class PairingTests: XCTestCase {
+    func testPairingLinkCarriesSettingsInFragmentOnly() throws {
+        let token = String(repeating: "k", count: 40)
+        let url = try XCTUnwrap(JarvisView.pairingLink(server: "https://jarvis.example.com", token: token))
+        XCTAssertEqual(url.host, "jarvis.example.com")
+        XCTAssertNil(url.query)
+        let fragment = try XCTUnwrap(url.fragment)
+        XCTAssertTrue(fragment.hasPrefix("jarvis-pair="))
+        var code = String(fragment.dropFirst("jarvis-pair=".count))
+            .replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while code.count % 4 != 0 { code += "=" }
+        let json = try XCTUnwrap(Data(base64Encoded: code))
+        let decoded = try XCTUnwrap(JSONSerialization.jsonObject(with: json) as? [String: String])
+        XCTAssertEqual(decoded["token"], token)
+        XCTAssertNil(JarvisView.pairingLink(server: "https://jarvis.example.com", token: "short"))
+    }
+}

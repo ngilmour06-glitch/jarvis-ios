@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JARVIS",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "JARVIS in Safari: read pages, run queued tasks, and act across tabs with your approval.",
   "permissions": [
     "storage",
@@ -30,5 +30,16 @@
     "128": "icons/icon-128.png",
     "256": "icons/icon-256.png",
     "512": "icons/icon-512.png"
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*/*"
+      ],
+      "js": [
+        "pair.js"
+      ],
+      "run_at": "document_start"
+    }
+  ]
 }
