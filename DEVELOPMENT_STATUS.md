@@ -66,6 +66,12 @@ Safari extension on device, TestFlight install) are marked "needs device".
   Postgres), ✅ deployed (wrong key → 404). App shows/copies the address.
 - **TestFlight build 5** (0.2.0) uploaded from jarvis-dev@bcda16b, app only.
 
+- App ID com.noahgilmour.jarvis.safari registered and App Store profile
+  "JARVIS Safari TestFlight Distribution" (KTA97K7YPH) created in the
+  developer portal (with Noah, in his browser).
+- **TestFlight build 6** (0.2.0) uploaded WITH the Safari extension,
+  signed com.noahgilmour.jarvis + .safari (kat-app run 46330704912). 📱 test.
+
 ## Blockers
 - TestFlight with the extension needs a provisioning profile for
   com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
@@ -79,8 +85,8 @@ Safari extension on device, TestFlight install) are marked "needs device".
 
 ## Next
 - Noah: install TestFlight build 3, connect with the server address + token.
-- Noah: register App ID com.noahgilmour.jarvis.safari + App Store profile
-  (the ASC key can't, HTTP 403); then build 4 with the Safari extension.
+- Noah: install build 6; enable the Safari extension; device-test chat,
+  voice, JARVIS Browser, Safari panel, Claude connector.
 - Deploy backend once approved, then refresh the kat-app release snapshot
   (app-only until the extension profile exists) and upload to TestFlight.
 - Share extension (19), widget (20), PrivacyInfo.xcprivacy (23).
