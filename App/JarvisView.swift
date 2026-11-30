@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct JarvisView: View {
     @AppStorage("jarvis.server") private var server = ""
@@ -393,6 +394,20 @@ private struct ConnectionView: View {
                     Label("Settings → Apps → Safari → Extensions → JARVIS → turn on, and allow All Websites.", systemImage: "safari")
                     Label("In Safari, tap the page menu (puzzle icon) → JARVIS → Settings, and enter the same server and token.", systemImage: "gearshape")
                     Label("Queue a task here with Send to Safari, then tap Run from JARVIS in the Safari panel.", systemImage: "play.circle")
+                }
+                if let url = JarvisView.serverURL(endpoint), token.trimmingCharacters(in: .whitespaces).count >= 32 {
+                    Section {
+                        let link = JarvisClient(baseURL: url, token: token.trimmingCharacters(in: .whitespacesAndNewlines)).connectorURL.absoluteString
+                        Text(link).font(.caption.monospaced()).textSelection(.enabled).lineLimit(3)
+                        Button {
+                            UIPasteboard.general.string = link
+                            status = "Connector address copied."
+                        } label: { Label("Copy connector address", systemImage: "doc.on.doc") }
+                    } header: {
+                        Text("Use JARVIS from Claude")
+                    } footer: {
+                        Text("In Claude: Settings → Connectors → Add custom connector → paste this address. Keep it private; anyone with it can talk to JARVIS.")
+                    }
                 }
                 Section("Siri and Shortcuts") {
                     Label("Say “Ask JARVIS” or add Ask JARVIS to the Action button in Settings.", systemImage: "waveform")

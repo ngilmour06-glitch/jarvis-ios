@@ -3,6 +3,7 @@ import {timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {sqliteStore} from './store-sqlite.mjs';
 import {makeHandler} from './server.mjs';
+import {makeMcp} from './mcp.mjs';
 
 // Parses a server-sent event stream into JSON objects.
 export async function* serverEvents(body) {
@@ -78,6 +79,32 @@ export function createHandler({token, apiKey, store, request = fetch, model = pr
   let planContext = '';
   const plan = makeHandler({accessToken: token, apiKey, request, model, conversationContext: () => planContext});
 
+  const memoryText = async db => (await db.memories()).reverse().map(m => '- ' + m.text).join('\n').slice(-4000);
+  // Saves an explicit "remember that …" and starts the model request.
+  const startModel = async (db, conversation, prompt, stream) => {
+    const note = /^(?:jarvis,?\s+)?remember(?:\s+that)?\s+(.{3,300})$/is.exec(prompt);
+    if (note && (await db.memories()).length < 100) await db.addMemory(cleanTitle(note[1]), Date.now());
+    const history = render(await db.recent(conversation));
+    return request('https://api.openai.com/v1/responses',{
+      method:'POST', headers:{Authorization:'Bearer ' + apiKey,'Content-Type':'application/json'},
+      body:JSON.stringify({
+        model, store:false, max_output_tokens:900, stream, instructions:INSTRUCTIONS,
+        input:JSON.stringify({memory:await memoryText(db),history,prompt})
+      }), signal:AbortSignal.timeout(stream ? 90000 : 25000)
+    });
+  };
+  // One full chat turn, saved to the conversation.
+  const complete = async (db, conversation, prompt) => {
+    const response = await startModel(db, conversation, prompt, false);
+    if (!response.ok) throw new Error('OpenAI request failed');
+    const data = await response.json();
+    const answer = data.output?.flatMap(item=>item.content || []).filter(item=>item.type==='output_text').map(item=>item.text).join('\n');
+    if (!answer) throw new Error('JARVIS returned no answer');
+    await db.saveExchange(conversation, prompt, answer, Date.now(), cleanTitle(prompt).slice(0, 48));
+    return answer;
+  };
+  const mcp = makeMcp({token, complete, cleanTitle});
+
   return async (req, res) => {
     const reply = (status, data) => {
       res.writeHead(status, {'Content-Type':'application/json','Cache-Control':'no-store'});
@@ -97,10 +124,29 @@ export function createHandler({token, apiKey, store, request = fetch, model = pr
         return res.end(file);
       } catch { return reply(500,{error:'App files unavailable'}); }
     }
-    const expected = Buffer.from('Bearer ' + token);
-    const supplied = Buffer.from(req.headers.authorization || '');
     const forwarded = trustProxy && String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
     const client = forwarded || req.socket?.remoteAddress || 'unknown';
+    if (path === '/mcp' || path.startsWith('/mcp/')) {
+      const key = path.slice('/mcp/'.length);
+      if (!mcp.matches(key)) {
+        if (!failureLimit(client)) return reply(429,{error:'Too many attempts. Wait a minute.'});
+        return reply(404,{error:'Unknown route'});
+      }
+      if (!modelLimit(client)) return reply(429,{error:'JARVIS is getting a lot of requests. Wait a minute.'});
+      let db;
+      try { db = await ready; } catch { return reply(503,{error:'JARVIS storage is unavailable.'}); }
+      let body;
+      if (req.method === 'POST') {
+        try {
+          const parsed = await readBody(req, 64000);
+          if (parsed.tooLarge) return reply(413,{error:'Request too large'});
+          body = parsed.value;
+        } catch { return reply(400,{jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}}); }
+      }
+      return mcp.handle(req, res, db, body);
+    }
+    const expected = Buffer.from('Bearer ' + token);
+    const supplied = Buffer.from(req.headers.authorization || '');
     if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
       if (!failureLimit(client)) return reply(429,{error:'Too many attempts. Wait a minute.'});
       return reply(401,{error:'Invalid access token'});
@@ -112,7 +158,6 @@ export function createHandler({token, apiKey, store, request = fetch, model = pr
     let db;
     try { db = await ready; } catch { return reply(503,{error:'JARVIS storage is unavailable.'}); }
     const live = async id => Number.isSafeInteger(id) && id > 0 && await db.conversation(id);
-    const memoryText = async () => (await db.memories()).reverse().map(m => '- ' + m.text).join('\n').slice(-4000);
 
     try {
       if (path === '/plan' && req.method === 'POST') {
@@ -178,26 +223,14 @@ export function createHandler({token, apiKey, store, request = fetch, model = pr
         if (path === '/task') {
           return reply(201,{id:await db.queueTask(conversation, prompt, Date.now()),prompt});
         }
-        const note = /^(?:jarvis,?\s+)?remember(?:\s+that)?\s+(.{3,300})$/is.exec(prompt);
-        if (note && (await db.memories()).length < 100) await db.addMemory(cleanTitle(note[1]), Date.now());
-        const history = render(await db.recent(conversation));
         const stream = path === '/chat/stream';
-        const response = await request('https://api.openai.com/v1/responses',{
-          method:'POST', headers:{Authorization:'Bearer ' + apiKey,'Content-Type':'application/json'},
-          body:JSON.stringify({
-            model, store:false, max_output_tokens:900, stream, instructions:INSTRUCTIONS,
-            input:JSON.stringify({memory:await memoryText(),history,prompt})
-          }), signal:AbortSignal.timeout(stream ? 90000 : 25000)
-        });
+        if (!stream) {
+          try { return reply(200,{answer:await complete(db, conversation, prompt)}); }
+          catch (error) { return reply(502,{error:error.message}); }
+        }
+        const response = await startModel(db, conversation, prompt, true);
         if (!response.ok) return reply(502,{error:'OpenAI request failed'});
         const save = answer => db.saveExchange(conversation, prompt, answer, Date.now(), cleanTitle(prompt).slice(0, 48));
-        if (!stream) {
-          const data = await response.json();
-          const answer = data.output?.flatMap(item=>item.content || []).filter(item=>item.type==='output_text').map(item=>item.text).join('\n');
-          if (!answer) return reply(502,{error:'JARVIS returned no answer'});
-          await save(answer);
-          return reply(200,{answer});
-        }
         res.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'});
         const send = data => res.write('data: ' + JSON.stringify(data) + '\n\n');
         let answer = '';

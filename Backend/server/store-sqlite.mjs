@@ -51,6 +51,10 @@ export function sqliteStore(file) {
       touch.run(now, conversation);
       return id;
     },
+    async task(id) {
+      return q(`SELECT id,text AS prompt,state,result,conversation FROM messages
+        WHERE id=? AND state IS NOT NULL`).get(id) || null;
+    },
     async tasks(now) {
       return q(`SELECT id,text AS prompt,state,conversation FROM messages
         WHERE state='queued' OR (state='running' AND expires<?) ORDER BY id LIMIT 20`).all(now);

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Security
 
@@ -103,6 +104,15 @@ struct JarvisClient: Sendable {
         let data = try await request(Route.chat.rawValue, body: ["prompt": prompt, "conversation": conversation])
         return try JSONDecoder().decode(Answer.self, from: data).answer
     }
+
+    /// Secret address of the Claude connector (matches Backend/server/mcp.mjs).
+    static func connectorKey(token: String) -> String {
+        let code = HMAC<SHA256>.authenticationCode(for: Data("jarvis-mcp-v1".utf8),
+                                                   using: SymmetricKey(data: Data(token.utf8)))
+        return String(code.map { String(format: "%02x", $0) }.joined().prefix(40))
+    }
+
+    var connectorURL: URL { baseURL.appendingPathComponent("mcp/" + Self.connectorKey(token: token)) }
 
     /// The client for the saved connection, if JARVIS has been connected.
     static func saved() -> JarvisClient? {

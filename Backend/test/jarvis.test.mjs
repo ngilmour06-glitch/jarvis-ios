@@ -255,3 +255,34 @@ test('memory: remember in chat, list, add, delete, and it reaches the model', as
     assert.equal(memories.length, 1);
   } finally { await app.close(); }
 });
+
+test('MCP connector: secret path, tools, ask, queue and check a task', async () => {
+  const {mcpKey} = await import('../server/mcp.mjs');
+  const app = await start();
+  try {
+    const url = app.base + '/mcp/' + mcpKey(token);
+    const rpc = (method, params, id = 1) => fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({jsonrpc: '2.0', id, method, params})}).then(r => r.json());
+    assert.notEqual(mcpKey(token), token);
+    assert.equal((await fetch(app.base + '/mcp/' + 'f'.repeat(40), {method: 'POST', body: '{}'})).status, 404);
+    assert.equal((await fetch(app.base + '/mcp', {method: 'POST', body: '{}'})).status, 404);
+    const init = await rpc('initialize', {protocolVersion: '2025-06-18', capabilities: {}, clientInfo: {name: 't', version: '1'}});
+    assert.equal(init.result.serverInfo.name, 'jarvis');
+    const note = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({jsonrpc: '2.0', method: 'notifications/initialized'})});
+    assert.equal(note.status, 202);
+    const {result: {tools}} = await rpc('tools/list', {});
+    assert.ok(tools.some(t => t.name === 'ask_jarvis') && tools.some(t => t.name === 'queue_browser_task'));
+    const asked = await rpc('tools/call', {name: 'ask_jarvis', arguments: {message: 'Hello from Claude'}});
+    assert.equal(asked.result.content[0].text, 'At your service.');
+    const queued = await rpc('tools/call', {name: 'queue_browser_task', arguments: {task: 'Find a table for two'}});
+    const {id} = JSON.parse(queued.result.content[0].text);
+    const status = await rpc('tools/call', {name: 'get_task', arguments: {id}});
+    assert.equal(JSON.parse(status.result.content[0].text).state, 'queued');
+    const convo = await rpc('tools/call', {name: 'read_conversation', arguments: {}});
+    assert.match(convo.result.content[0].text, /Hello from Claude/);
+    const bad = await rpc('tools/call', {name: 'nope', arguments: {}});
+    assert.equal(bad.error.code, -32602);
+    assert.equal((await fetch(url)).status, 405);
+  } finally { await app.close(); }
+});

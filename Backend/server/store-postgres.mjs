@@ -59,6 +59,8 @@ export async function postgresStore(db) {
         return row.id;
       });
     },
+    task: id => one(`SELECT id,text AS prompt,state,result,conversation FROM jarvis.messages
+      WHERE id=$1 AND state IS NOT NULL`, [id]),
     tasks: at => db.query(`SELECT id,text AS prompt,state,conversation FROM jarvis.messages
       WHERE state='queued' OR (state='running' AND expires<$1) ORDER BY id LIMIT 20`, [at]),
     claim: (id, lease, expires, at) => one(`UPDATE jarvis.messages SET state='running',lease=$2,expires=$3

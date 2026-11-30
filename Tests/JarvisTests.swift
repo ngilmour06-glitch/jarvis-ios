@@ -98,3 +98,11 @@ final class BrowserTests: XCTestCase {
         XCTAssertTrue(JSONSerialization.isValidJSONObject(["action": action.dictionary]))
     }
 }
+
+final class ConnectorTests: XCTestCase {
+    func testConnectorKeyMatchesBackend() {
+        // Value computed by Backend/server/mcp.mjs mcpKey('t' x 40).
+        XCTAssertEqual(JarvisClient.connectorKey(token: String(repeating: "t", count: 40)),
+                       "663210514af49b115cd09b26b8c67e04725a2d41")
+    }
+}
