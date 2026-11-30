@@ -98,14 +98,22 @@ Safari extension on device, TestFlight install) are marked "needs device".
   from `main` on push. Proposed: fast-forward main to jarvis-dev with tag
   rollback-2026-11-29 (needs Noah's OK).
 
+- One-tap Safari pairing (app → https://<server>/#jarvis-pair=…, extension
+  pre-fills settings, Noah taps Save). ✅ CI.
+- Widgets extension (iOS 18+): Home Screen orb, Lock Screen circular and
+  rectangular, Control Center control; jarvis://listen opens the orb
+  listening. App ID com.noahgilmour.jarvis.widgets + profile C2LK548WQG. ✅ CI.
+- Release workflow signs every extension in the package.
+- **TestFlight build 9**: app + Safari extension + widgets, auto-added to
+  JARVIS Internal.
+
 ## Open items (not blocking daily use)
-- Safari extension asks for server + token separately (sharing from the app
-  needs an App Group = new Apple config).
 - Supabase free tier pauses after ~7 days without traffic; free tier has no
   downloadable backups.
 - Builds must move to the iOS 27 SDK before April 2027 (runner Xcode update).
 - 2FA not enabled on Vercel.
-- Not built yet: share extension, widget (each needs its own App ID).
+- Share sheet: via a Shortcut that runs Ask JARVIS (documented in app help);
+  a dedicated share extension would need keychain sharing for the token.
 - Needs device testing: voice loop timing, natural voice, JARVIS Browser,
   Safari panel, Claude connector.
 
