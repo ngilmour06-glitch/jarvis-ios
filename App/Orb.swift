@@ -118,6 +118,8 @@ struct OrbHomeView: View {
     @State private var lastHeard = Date()
     @State private var silenceWatch: Task<Void, Never>?
     @State private var reply: Task<Void, Never>?
+    @State private var greetedAt = Date.distantPast
+    @Environment(\.scenePhase) private var scenePhase
 
     private var client: JarvisClient? {
         guard let url = JarvisView.serverURL(server), !token.isEmpty else { return nil }
@@ -201,6 +203,14 @@ struct OrbHomeView: View {
             if !on && mood == .listening { finishListening() }
         }
         .onChange(of: voiceIn.problem) { _, text in if !text.isEmpty { caption = text; endConversation() } }
+        .task { greet() }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .active: greet()
+            case .background: endConversation()
+            default: break
+            }
+        }
         .onOpenURL { url in
             // jarvis://listen from the widget, Control Center or Action button.
             guard url.scheme == "jarvis", url.host == "listen" else { return }
@@ -287,6 +297,19 @@ struct OrbHomeView: View {
             voiceOut.speak(answer, using: client) {
                 if talking { listen() } else { mood = .idle }
             }
+        }
+    }
+
+    /// Opens every visit with "Hello, sir.", then listens.
+    private func greet() {
+        guard client != nil, !showChats, mood == .idle, !talking,
+              Date().timeIntervalSince(greetedAt) > 3 else { return }
+        greetedAt = Date()
+        talking = true
+        mood = .speaking
+        caption = "Hello, sir."
+        voiceOut.greet(using: client) {
+            if talking { listen() } else { mood = .idle }
         }
     }
 

@@ -161,6 +161,30 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         }
     }
 
+    /// "Hello, sir." in the natural voice, saved on the phone after the first time so it plays instantly.
+    func greet(using client: JarvisClient?, then: (() -> Void)? = nil) {
+        let line = "Hello, sir."
+        halt()
+        finished = then
+        speaking = true
+        let natural = UserDefaults.standard.object(forKey: "jarvis.naturalVoice") as? Bool ?? true
+        let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("jarvis-greeting-v1.mp3")
+        if natural, let saved = try? Data(contentsOf: file), (try? play(saved)) != nil { return }
+        guard natural, let client else { system(line); return }
+        fetch = Task { @MainActor in
+            do {
+                let audio = try await client.speech(line)
+                try? audio.write(to: file, options: .atomic)
+                guard !Task.isCancelled, speaking else { return }
+                try play(audio)
+            } catch {
+                guard !Task.isCancelled, speaking else { return }
+                system(line)
+            }
+        }
+    }
+
     private func system(_ clean: String) {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
