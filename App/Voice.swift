@@ -131,6 +131,8 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     private var fetch: Task<Void, Never>?
     /// Bumps on every spoken word, so the orb can pulse with speech.
     @Published private(set) var beat = 0
+    /// How much of the current line has been spoken, 0...1 (drives the word-by-word transcript).
+    @Published private(set) var progress: Double = 0
     private let synthesizer = AVSpeechSynthesizer()
     private var finished: (() -> Void)?
 
@@ -147,6 +149,7 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         guard !clean.isEmpty else { then?(); return }
         finished = then
         speaking = true
+        progress = 0
         let natural = UserDefaults.standard.object(forKey: "jarvis.naturalVoice") as? Bool ?? true
         guard natural, let client else { system(clean); return }
         fetch = Task { @MainActor in
@@ -167,6 +170,7 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
         halt()
         finished = then
         speaking = true
+        progress = 0
         let natural = UserDefaults.standard.object(forKey: "jarvis.naturalVoice") as? Bool ?? true
         let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("jarvis-greeting-v1.mp3")
@@ -211,6 +215,7 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     private func updateMeter() {
         guard let player, player.isPlaying else { level = 0; return }
+        if player.duration > 0 { progress = min(1, player.currentTime / player.duration + 0.04) }
         player.updateMeters()
         let power = player.averagePower(forChannel: 0)      // -160...0 dB
         level = max(0, min(1, (power + 45) / 40))
@@ -226,6 +231,7 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
     }
 
     private func done() {
+        progress = 1
         meter?.invalidate(); meter = nil
         player = nil
         level = 0
@@ -264,7 +270,12 @@ final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange,
                                        utterance: AVSpeechUtterance) {
-        Task { @MainActor in self.beat &+= 1 }
+        let total = max(1, (utterance.speechString as NSString).length)
+        let reached = Double(characterRange.location + characterRange.length) / Double(total)
+        Task { @MainActor in
+            self.beat &+= 1
+            self.progress = reached
+        }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {

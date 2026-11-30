@@ -104,7 +104,21 @@ struct OrbView: View {
     }
 }
 
-/// Voice-first home: dark screen, floating orb, hands-free conversation.
+/// One spoken sentence on the orb screen.
+struct OrbLine: Identifiable, Equatable {
+    let id = UUID()
+    let fromJarvis: Bool
+    var text: String
+}
+
+/// Shows the first part of `text` in proportion to how much has been spoken, word by word.
+func revealWords(_ text: String, fraction: Double) -> String {
+    let words = text.split(separator: " ", omittingEmptySubsequences: false)
+    let count = min(words.count, Int((Double(words.count) * max(0, min(1, fraction))).rounded(.up)))
+    return words.prefix(count).joined(separator: " ")
+}
+
+/// Voice-first home: dark screen, floating orb, hands-free conversation, live blue transcript.
 struct OrbHomeView: View {
     @AppStorage("jarvis.server") private var server = ""
     @AppStorage("jarvis.conversation") private var conversationID = 1
@@ -113,13 +127,18 @@ struct OrbHomeView: View {
     @StateObject private var voiceOut = VoiceOutput()
     @State private var mood: OrbMood = .idle
     @State private var talking = false          // hands-free conversation is on
-    @State private var caption = ""
+    @State private var lines: [OrbLine] = []
+    @State private var listeningLine: UUID?     // your sentence being heard
+    @State private var speakingLine: UUID?      // JARVIS's sentence being spoken
+    @State private var notice = ""
     @State private var showChats = false
     @State private var lastHeard = Date()
     @State private var silenceWatch: Task<Void, Never>?
     @State private var reply: Task<Void, Never>?
     @State private var greetedAt = Date.distantPast
     @Environment(\.scenePhase) private var scenePhase
+
+    private let blue = Color(red: 0.55, green: 0.86, blue: 1.0)
 
     private var client: JarvisClient? {
         guard let url = JarvisView.serverURL(server), !token.isEmpty else { return nil }
@@ -136,56 +155,33 @@ struct OrbHomeView: View {
                     Text("J.A.R.V.I.S.")
                         .font(.system(.footnote, design: .monospaced).weight(.semibold))
                         .tracking(4)
-                        .foregroundStyle(.white.opacity(0.55))
+                        .foregroundStyle(.white.opacity(0.5))
                     Spacer()
+                    Button { open() } label: {
+                        Image(systemName: "text.bubble").font(.body).frame(width: 40, height: 40)
+                    }
+                    .foregroundStyle(.white.opacity(0.45))
+                    .accessibilityLabel("Chats and settings")
                 }
-                .padding(.horizontal, 24).padding(.top, 8)
-                Spacer()
+                .padding(.horizontal, 20).padding(.top, 6)
                 OrbView(mood: mood, level: CGFloat(mood == .speaking ? voiceOut.level : voiceIn.level), beat: voiceOut.beat)
                     .contentShape(Circle())
                     .onTapGesture { tapOrb() }
                     .onLongPressGesture(minimumDuration: 0.6) { endConversation() }
+                    .padding(.top, 10)
                 Text(status)
-                    .font(.system(.caption, design: .monospaced))
+                    .font(.system(.caption2, design: .monospaced))
                     .tracking(2)
-                    .foregroundStyle(Color(red: 0.55, green: 0.86, blue: 1).opacity(0.8))
-                    .padding(.top, 8)
-                ScrollView {
-                    Text(caption)
-                        .font(.title3.weight(.light))
-                        .foregroundStyle(.white.opacity(0.9))
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 28)
-                        .animation(.easeOut(duration: 0.2), value: caption)
+                    .foregroundStyle(blue.opacity(0.7))
+                transcript
+                if talking {
+                    Button("End") { endConversation() }
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .padding(.horizontal, 22).padding(.vertical, 10)
+                        .background(.white.opacity(0.07), in: Capsule())
+                        .padding(.bottom, 14)
                 }
-                .frame(maxHeight: 170)
-                .padding(.top, 14)
-                Spacer()
-                HStack {
-                    Button { open() } label: {
-                        Image(systemName: "bubble.left.and.bubble.right").font(.title3)
-                            .frame(width: 54, height: 54)
-                            .background(.white.opacity(0.07), in: Circle())
-                    }
-                    .accessibilityLabel("Chats")
-                    Spacer()
-                    if talking {
-                        Button("End") { endConversation() }
-                            .font(.callout.weight(.medium))
-                            .padding(.horizontal, 20).padding(.vertical, 12)
-                            .background(.white.opacity(0.08), in: Capsule())
-                    }
-                    Spacer()
-                    Button { open() } label: {
-                        Image(systemName: "keyboard").font(.title3)
-                            .frame(width: 54, height: 54)
-                            .background(.white.opacity(0.07), in: Circle())
-                    }
-                    .accessibilityLabel("Type instead")
-                }
-                .foregroundStyle(.white.opacity(0.85))
-                .padding(.horizontal, 28).padding(.bottom, 18)
             }
         }
         .preferredColorScheme(.dark)
@@ -195,14 +191,14 @@ struct OrbHomeView: View {
             JarvisView(onClose: { showChats = false })
         }
         .onChange(of: voiceIn.transcript) { _, text in
-            guard voiceIn.listening else { return }
-            caption = text
+            guard voiceIn.listening, let id = listeningLine else { return }
+            update(id, text)
             lastHeard = Date()
         }
         .onChange(of: voiceIn.listening) { _, on in
             if !on && mood == .listening { finishListening() }
         }
-        .onChange(of: voiceIn.problem) { _, text in if !text.isEmpty { caption = text; endConversation() } }
+        .onChange(of: voiceIn.problem) { _, text in if !text.isEmpty { notice = text; endConversation() } }
         .task { greet() }
         .onChange(of: scenePhase) { _, phase in
             switch phase {
@@ -222,14 +218,56 @@ struct OrbHomeView: View {
         }
     }
 
+    /// The conversation so far, in blue; JARVIS's words appear as he says them.
+    private var transcript: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 16) {
+                    if !notice.isEmpty {
+                        Text(notice).font(.footnote).foregroundStyle(.orange.opacity(0.9))
+                    }
+                    ForEach(lines) { line in
+                        let shown = line.id == speakingLine ? revealWords(line.text, fraction: voiceOut.progress) : line.text
+                        Text(shown.isEmpty ? " " : shown)
+                            .font(line.fromJarvis ? .title3.weight(.regular) : .body.weight(.light))
+                            .foregroundStyle(line.fromJarvis ? blue : blue.opacity(0.62))
+                            .shadow(color: line.fromJarvis ? blue.opacity(0.55) : .clear, radius: 8)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .animation(.easeOut(duration: 0.18), value: shown)
+                            .id(line.id)
+                    }
+                    Color.clear.frame(height: 1).id("end")
+                }
+                .padding(.horizontal, 28)
+                .padding(.vertical, 12)
+            }
+            .mask(LinearGradient(colors: [.clear, .black, .black, .black], startPoint: .top, endPoint: .bottom))
+            .onChange(of: lines) { _, _ in withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: voiceOut.progress) { _, _ in proxy.scrollTo("end", anchor: .bottom) }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
     private var status: String {
-        if client == nil { return "TAP CHATS TO CONNECT" }
+        if client == nil { return "TAP THE CHAT ICON TO CONNECT" }
         switch mood {
         case .idle: return talking ? "" : "TAP TO TALK"
         case .listening: return "LISTENING"
         case .thinking: return "THINKING"
-        case .speaking: return "SPEAKING"
+        case .speaking: return ""
         }
+    }
+
+    private func update(_ id: UUID, _ text: String) {
+        if let index = lines.firstIndex(where: { $0.id == id }) { lines[index].text = text }
+    }
+
+    private func add(_ text: String, fromJarvis: Bool) -> UUID {
+        let line = OrbLine(fromJarvis: fromJarvis, text: text)
+        lines.append(line)
+        if lines.count > 40 { lines.removeFirst(lines.count - 40) }
+        return line.id
     }
 
     private func open() {
@@ -247,6 +285,7 @@ struct OrbHomeView: View {
             voiceIn.stop()           // triggers finishListening via onChange
         case .speaking:
             voiceOut.stop()
+            speakingLine = nil
             listen()
         case .thinking:
             break
@@ -255,8 +294,9 @@ struct OrbHomeView: View {
 
     private func listen() {
         mood = .listening
-        caption = ""
+        notice = ""
         lastHeard = Date()
+        listeningLine = add("", fromJarvis: false)
         Task { await voiceIn.start() }
         // Stop on its own after a pause in speech.
         silenceWatch?.cancel()
@@ -273,31 +313,40 @@ struct OrbHomeView: View {
     private func finishListening() {
         silenceWatch?.cancel()
         let heard = voiceIn.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let id = listeningLine {
+            if heard.isEmpty { lines.removeAll { $0.id == id } } else { update(id, heard) }
+        }
+        listeningLine = nil
         guard !heard.isEmpty, let client else {
             mood = .idle
             talking = false
             return
         }
         mood = .thinking
-        caption = ""
         reply = Task { @MainActor in
             var answer = ""
             do {
-                for try await piece in client.stream(heard, conversation: conversationID) {
-                    answer += piece
-                    caption = answer
-                }
+                for try await piece in client.stream(heard, conversation: conversationID) { answer += piece }
             } catch {
-                caption = error.localizedDescription
+                notice = error.localizedDescription
                 mood = .idle
                 talking = false
                 return
             }
-            mood = .speaking
-            voiceOut.speak(answer, using: client) {
-                if talking { listen() } else { mood = .idle }
-            }
+            say(answer)
         }
+    }
+
+    /// Adds JARVIS's sentence and reveals it word by word as he speaks it.
+    private func say(_ text: String, greeting: Bool = false) {
+        let spoken = VoiceOutput.plain(text)
+        speakingLine = add(spoken, fromJarvis: true)
+        mood = .speaking
+        let next = {
+            speakingLine = nil
+            if talking { listen() } else { mood = .idle }
+        }
+        if greeting { voiceOut.greet(using: client, then: next) } else { voiceOut.speak(spoken, using: client, then: next) }
     }
 
     /// Opens every visit with "Hello, sir.", then listens.
@@ -306,11 +355,7 @@ struct OrbHomeView: View {
               Date().timeIntervalSince(greetedAt) > 3 else { return }
         greetedAt = Date()
         talking = true
-        mood = .speaking
-        caption = "Hello, sir."
-        voiceOut.greet(using: client) {
-            if talking { listen() } else { mood = .idle }
-        }
+        say("Hello, sir.", greeting: true)
     }
 
     private func endConversation() {
@@ -319,6 +364,9 @@ struct OrbHomeView: View {
         reply?.cancel()
         voiceIn.stop()
         voiceOut.stop()
+        if let id = listeningLine, voiceIn.transcript.isEmpty { lines.removeAll { $0.id == id } }
+        listeningLine = nil
+        speakingLine = nil
         mood = .idle
     }
 }

@@ -133,3 +133,13 @@ final class PairingTests: XCTestCase {
         XCTAssertNil(JarvisView.pairingLink(server: "https://jarvis.example.com", token: "short"))
     }
 }
+
+final class TranscriptRevealTests: XCTestCase {
+    func testRevealsWordsInStep() {
+        let line = "Good evening sir how may I help"
+        XCTAssertEqual(revealWords(line, fraction: 0), "")
+        XCTAssertEqual(revealWords(line, fraction: 0.3), "Good evening sir")
+        XCTAssertEqual(revealWords(line, fraction: 1), line)
+        XCTAssertEqual(revealWords(line, fraction: 2), line)
+    }
+}
