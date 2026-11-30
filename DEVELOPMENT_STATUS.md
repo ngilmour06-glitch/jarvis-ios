@@ -60,11 +60,14 @@ Safari extension on device, TestFlight install) are marked "needs device".
   second profile exists.
 - Safari extension profile and App Group need Noah's approval (blocks 15).
 - kat-app is attached read-only; refreshing the release snapshot needs write.
-- Backend deployed to https://jarvis-backend-sage.vercel.app (✅ responds;
-  returns 503 "not configured"). Waiting on Noah to set OPENAI_API_KEY,
-  COPILOT_TOKEN and DATABASE_URL in Vercel; then redeploy and verify /health.
+- (resolved 2026-11-29) Backend configured and ✅ verified end to end: chat
+  from the web panel returned a reply and both messages were stored in
+  Supabase (jarvis.messages = 2).
 
 ## Next
+- Noah: install TestFlight build 3, connect with the server address + token.
+- Noah: register App ID com.noahgilmour.jarvis.safari + App Store profile
+  (the ASC key can't, HTTP 403); then build 4 with the Safari extension.
 - Deploy backend once approved, then refresh the kat-app release snapshot
   (app-only until the extension profile exists) and upload to TestFlight.
 - Share extension (19), widget (20), PrivacyInfo.xcprivacy (23).
