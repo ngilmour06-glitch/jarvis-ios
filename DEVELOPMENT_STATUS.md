@@ -72,6 +72,16 @@ Safari extension on device, TestFlight install) are marked "needs device".
 - **TestFlight build 6** (0.2.0) uploaded WITH the Safari extension,
   signed com.noahgilmour.jarvis + .safari (kat-app run 46330704912). 📱 test.
 
+- TestFlight group "JARVIS Internal" is manual-distribution: builds 3/5
+  were never assigned. Added build 6 by hand; kat-app workflow now adds
+  each build automatically after processing (✅ worked for build 7).
+  Noah's tester status was "Invited" — he must accept the invite.
+- Orb home: animated glowing orb (idle/listening/thinking/speaking), tap to
+  talk, silence ends a turn, spoken replies in best en-GB male system voice
+  (Daniel), auto re-listen; chats one tap away. Not a copy of the film's
+  voice or graphics. ✅ CI.
+- **TestFlight build 7** with orb + Safari extension, auto-added to group.
+
 ## Blockers
 - TestFlight with the extension needs a provisioning profile for
   com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
