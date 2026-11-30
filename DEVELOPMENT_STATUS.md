@@ -88,6 +88,27 @@ Safari extension on device, TestFlight install) are marked "needs device".
   pulsing to real loudness, falls back to Daniel; toggle "Natural voice".
 - **TestFlight build 8** uploaded and auto-added to JARVIS Internal.
 
+### Full sweep (2026-11-29 night)
+- Supabase security + performance advisors: no findings. anon/authenticated
+  have no access to the jarvis schema; RLS now enabled on all jarvis tables
+  (owner role used by the backend bypasses it). ✅
+- CI green on jarvis-dev@9e04d1a; backend redeployed; wrong connector key → 404. ✅
+- TestFlight: builds 6, 7, 8 in JARVIS Internal; Noah installed 6.
+- `main` is still the pre-work commit 191ae9a while Vercel production builds
+  from `main` on push. Proposed: fast-forward main to jarvis-dev with tag
+  rollback-2026-11-29 (needs Noah's OK).
+
+## Open items (not blocking daily use)
+- Safari extension asks for server + token separately (sharing from the app
+  needs an App Group = new Apple config).
+- Supabase free tier pauses after ~7 days without traffic; free tier has no
+  downloadable backups.
+- Builds must move to the iOS 27 SDK before April 2027 (runner Xcode update).
+- 2FA not enabled on Vercel.
+- Not built yet: share extension, widget (each needs its own App ID).
+- Needs device testing: voice loop timing, natural voice, JARVIS Browser,
+  Safari panel, Claude connector.
+
 ## Blockers
 - TestFlight with the extension needs a provisioning profile for
   com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
