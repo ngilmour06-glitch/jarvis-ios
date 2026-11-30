@@ -56,11 +56,14 @@ struct PlanAction: Codable, Equatable, Sendable {
     let url: String?
     let value: String?
     let text: String?
+    var x: Double? = nil
+    var y: Double? = nil
 
     var dictionary: [String: Any] {
         var d: [String: Any] = ["type": type]
         d["tab"] = tab ?? NSNull(); d["control"] = control ?? NSNull()
         d["url"] = url ?? NSNull(); d["value"] = value ?? NSNull(); d["text"] = text ?? NSNull()
+        d["x"] = x ?? NSNull(); d["y"] = y ?? NSNull()
         return d
     }
 }

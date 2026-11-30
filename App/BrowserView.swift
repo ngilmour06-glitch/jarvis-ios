@@ -154,10 +154,25 @@ struct BrowserAgentView: View {
 
     private var drawer: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Capsule().fill(.white.opacity(0.25)).frame(width: 36, height: 4)
-                .frame(maxWidth: .infinity)
-                .onTapGesture { withAnimation(.spring(duration: 0.3)) { expanded.toggle() } }
-                .accessibilityLabel(expanded ? "Collapse conversation" : "Expand conversation")
+            ZStack {
+                Capsule().fill(.white.opacity(0.25)).frame(width: 36, height: 4)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { withAnimation(.spring(duration: 0.3)) { expanded.toggle() } }
+                    .accessibilityLabel(expanded ? "Collapse conversation" : "Expand conversation")
+                HStack {
+                    Spacer()
+                    Button { setLive(!agent.live) } label: {
+                        Label(agent.live ? "LIVE" : "Live", systemImage: agent.live ? "eye.fill" : "eye")
+                            .font(.caption.weight(.semibold))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(agent.live ? blue.opacity(0.25) : .white.opacity(0.07), in: Capsule())
+                            .overlay(Capsule().stroke(agent.live ? blue : .clear, lineWidth: 1))
+                            .shadow(color: agent.live ? blue.opacity(0.6) : .clear, radius: 6)
+                    }
+                    .accessibilityLabel(agent.live ? "Turn off live screen" : "Work together live")
+                }
+            }
             if expanded {
                 ScrollViewReader { proxy in
                     ScrollView(showsIndicators: false) {
@@ -242,13 +257,42 @@ struct BrowserAgentView: View {
     }
 
     private func speak(_ text: String) {
+        if voiceIn.listening && voiceIn.transcript.isEmpty { quietStop() }
         let line = OrbLine(fromJarvis: true, text: VoiceOutput.plain(text))
         lines.append(line)
         if lines.count > 60 { lines.removeFirst(lines.count - 60) }
         speakingLine = line.id
         voiceOut.speak(line.text, using: client) {
             if speakingLine == line.id { speakingLine = nil }
+            listenIfLive()
         }
+    }
+
+    /// Live: hands-free. He sees your screen with every request and listens whenever he isn't talking.
+    private func setLive(_ on: Bool) {
+        agent.live = on
+        if on {
+            speak("I'm with you, sir. I can see your screen.")
+        } else {
+            quietStop()
+            speak("Live view off.")
+        }
+    }
+
+    private func listenIfLive() {
+        guard agent.live, !voiceIn.listening, !voiceOut.speaking else { return }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(250))
+            if agent.live && !voiceIn.listening && !voiceOut.speaking { startListening() }
+        }
+    }
+
+    /// Stops the mic without treating it as something Noah said.
+    private func quietStop() {
+        if let id = listeningLine { lines.removeAll { $0.id == id } }
+        listeningLine = nil
+        silenceWatch?.cancel()
+        voiceIn.stop()
     }
 
     private func send() {
@@ -264,6 +308,10 @@ struct BrowserAgentView: View {
         if voiceIn.listening { voiceIn.stop(); return }
         voiceOut.stop()
         speakingLine = nil
+        startListening()
+    }
+
+    private func startListening() {
         let line = OrbLine(fromJarvis: false, text: "")
         lines.append(line)
         listeningLine = line.id
@@ -286,12 +334,18 @@ struct BrowserAgentView: View {
         guard let id = listeningLine else { return }
         listeningLine = nil
         let heard = voiceIn.transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-        if heard.isEmpty { lines.removeAll { $0.id == id }; return }
+        if heard.isEmpty {
+            lines.removeAll { $0.id == id }
+            listenIfLive()          // keep the line open in live mode
+            return
+        }
         update(id, heard)
         agent.hear(heard, conversation: launch.conversation)
+        if agent.phase != .idle { listenIfLive() }   // so "hold on" / "stop" work hands-free
     }
 
     private func close() {
+        agent.live = false
         agent.stop()
         voiceIn.stop()
         voiceOut.stop()

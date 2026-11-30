@@ -171,3 +171,14 @@ final class BrowserVoiceTests: XCTestCase {
         XCTAssertFalse(BrowserCommand.isRisky("Booking.com"))
     }
 }
+
+final class LiveTapTests: XCTestCase {
+    func testTapDecodesScreenPosition() throws {
+        let json = #"{"type":"tap","tab":0,"control":null,"url":null,"value":"hello","text":null,"x":0.25,"y":0.75}"#
+        let action = try JSONDecoder().decode(PlanAction.self, from: Data(json.utf8))
+        XCTAssertEqual(action.x, 0.25)
+        XCTAssertEqual(action.y, 0.75)
+        XCTAssertEqual(action.dictionary["x"] as? Double, 0.25)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(action.dictionary))
+    }
+}

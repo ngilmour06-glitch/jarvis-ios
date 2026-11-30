@@ -305,3 +305,27 @@ test('speak returns audio from the speech model and checks length', async () => 
     assert.equal((await post({text: 'a'.repeat(2001)})).status, 400);
   } finally { await app.close(); }
 });
+
+test('plan: live screenshot reaches the model and a tap comes back', async () => {
+  const calls = [];
+  const step = {type: 'tap', tab: 0, control: null, url: null, value: null, text: null, x: 0.5, y: 0.25};
+  const app = await start({calls, request: async (url, init) => {
+    calls.push(JSON.parse(init.body));
+    return new Response(JSON.stringify({status: 'completed', output: [{content: [{type: 'output_text', text: JSON.stringify(step)}]}]}), {status: 200});
+  }});
+  try {
+    const plan = body => fetch(app.base + '/plan', {method: 'POST', headers: auth, body: JSON.stringify(body)});
+    const shot = 'data:image/jpeg;base64,' + Buffer.from('fake-jpeg').toString('base64');
+    const res = await plan({prompt: 'Tap the blue button', history: [], tabCount: 1, screenshot: shot});
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), step);
+    const content = calls[0].input[0].content;
+    assert.equal(content[0].type, 'input_text');
+    assert.doesNotMatch(content[0].text, /fake-jpeg|base64/);
+    assert.deepEqual(content[1], {type: 'input_image', image_url: shot, detail: 'high'});
+    assert.ok(calls[0].text.format.schema.properties.type.enum.includes('tap'));
+    assert.equal((await plan({prompt: 'x', history: [], tabCount: 1, screenshot: 'data:image/png;base64,AAAA'})).status, 400);
+    assert.equal((await plan({prompt: 'x', history: [], tabCount: 1})).status, 200, 'screenshot stays optional');
+    assert.equal(typeof calls.at(-1).input, 'string');
+  } finally { await app.close(); }
+});

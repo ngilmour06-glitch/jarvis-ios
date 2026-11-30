@@ -60,6 +60,8 @@ final class BrowserAgent: NSObject, ObservableObject, WKUIDelegate {
     @Published private(set) var approval: BrowserApproval?
     @Published private(set) var step = ""          // what he's doing right now
     @Published var askEveryStep = false
+    /// Live: he looks at a fresh screenshot of what Noah sees before every step.
+    @Published var live = false
     /// JARVIS says something (spoken aloud and added to the transcript).
     var say: ((String) -> Void)?
 
@@ -286,6 +288,22 @@ final class BrowserAgent: NSObject, ObservableObject, WKUIDelegate {
         try await call(view, "return JSON.stringify(globalThis.__jarvis ? __jarvis.inspect() : {url: location.href, title: document.title, text: '', controls: [], revision: ''})")
     }
 
+    /// What Noah sees right now, as a small JPEG data URL.
+    private func screenshot(_ view: WKWebView) async -> String? {
+        guard let image = try? await view.takeSnapshot(configuration: nil), image.size.width > 0 else { return nil }
+        let width: CGFloat = 720
+        let size = CGSize(width: width, height: (image.size.height * width / image.size.width).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let small = UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+        for quality in [0.6, 0.4, 0.25] {
+            if let data = small.jpegData(compressionQuality: quality), data.count < 300_000 {
+                return "data:image/jpeg;base64," + data.base64EncodedString()
+            }
+        }
+        return nil
+    }
+
     private var prompt: String {
         let text = latest == goal || latest.isEmpty ? goal : "Task: \(goal)\nLatest instruction from Noah: \(latest)"
         return String(text.prefix(4000))
@@ -305,9 +323,10 @@ final class BrowserAgent: NSObject, ObservableObject, WKUIDelegate {
                     redirected = false
                     history.append(["action": ["type": "note"], "result": ["message": "Noah changed the instruction: \(latest)"]])
                 }
-                step = "Thinking…"
-                let action = try await client.plan(["prompt": prompt, "history": Array(history.suffix(14)),
-                                                    "tabCount": tabs.count])
+                step = live ? "Looking…" : "Thinking…"
+                var body: [String: Any] = ["prompt": prompt, "history": Array(history.suffix(14)), "tabCount": tabs.count]
+                if live, let shot = await screenshot(webView) { body["screenshot"] = shot }
+                let action = try await client.plan(body)
                 await waitIfPaused()
                 if stopped { break }
                 if redirected { continue }
@@ -381,6 +400,36 @@ final class BrowserAgent: NSObject, ObservableObject, WKUIDelegate {
                     result = try await call(view, "return JSON.stringify(__jarvis.perform(JSON.parse(payload)))",
                                             ["payload": String(decoding: data, as: UTF8.self)])
                     await waitForPage(view)
+                case "tap":
+                    guard let x = action.x, let y = action.y, (0...1).contains(x), (0...1).contains(y) else {
+                        result = ["message": "Give x and y between 0 and 1."]
+                        break
+                    }
+                    select(index)
+                    let view = tabs[index]
+                    let peek = try await call(view, "return JSON.stringify(__jarvis.peekAt(x, y))", ["x": x, "y": y])
+                    let label = (peek["label"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "that spot"
+                    if peek["secret"] as? Bool == true {
+                        result = ["message": "That is a password or payment field. Noah needs to fill it himself."]
+                        break
+                    }
+                    let typing = action.value?.isEmpty == false
+                    let risky = !typing && BrowserCommand.isRisky(label)
+                    let approved = await ask(BrowserApproval(kind: typing ? "fill" : "click", label: label,
+                                                             detail: typing ? action.value : nil), always: risky)
+                    if stopped || redirected { break }
+                    guard approved else { result = ["message": "Noah declined that step."]; break }
+                    await waitIfPaused()
+                    step = typing ? "Typing into \(label)" : "Tapping \(label)"
+                    result = try await call(view, "return JSON.stringify(__jarvis.tapAt(x, y, value))",
+                                            ["x": x, "y": y, "value": action.value ?? ""])
+                    await waitForPage(view)
+                case "scroll":
+                    select(index)
+                    step = "Scrolling"
+                    result = try await call(tabs[index], "return JSON.stringify(__jarvis.scrollPage(direction))",
+                                            ["direction": action.value == "up" ? "up" : "down"])
+                    try? await Task.sleep(for: .milliseconds(700))
                 default:
                     throw JarvisError.server("JARVIS asked for an unknown step.")
                 }
@@ -430,8 +479,8 @@ final class BrowserAgent: NSObject, ObservableObject, WKUIDelegate {
         snapshot = {nodes, revision: Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-')};
         return {title: document.title, url: clean(), revision: snapshot.revision, text: text.trim().slice(0, 10000), controls};
       }
-      function ring(el) {
-        el.scrollIntoView({block: 'center', inline: 'nearest'});
+      function ring(el, scroll = true) {
+        if (scroll) el.scrollIntoView({block: 'center', inline: 'nearest'});
         const r = el.getBoundingClientRect();
         const box = document.createElement('div');
         box.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;border:3px solid #9bdeff;' +
@@ -464,7 +513,63 @@ final class BrowserAgent: NSObject, ObservableObject, WKUIDelegate {
         setTimeout(() => { if (el.isConnected) el.click(); }, 250);
         return {message: 'Clicked ' + control.label};
       }
-      return {inspect, perform, highlight};
+      const pressable = 'a,button,[role=button],[role=link],[role=tab],[role=menuitem],input,textarea,select,label,[contenteditable=""],[contenteditable=true]';
+      function at(fx, fy) {
+        const x = Math.max(0, Math.min(1, fx)) * innerWidth;
+        const y = Math.max(0, Math.min(1, fy)) * innerHeight;
+        const hit = document.elementFromPoint(x, y);
+        return {x, y, el: hit ? (hit.closest(pressable) || hit) : null};
+      }
+      function guarded(el) {
+        if (!el) return false;
+        if (el.matches?.('input[type=password]') || /^cc-/.test(el.autocomplete || '')) return true;
+        return secret.test([el.name, el.id, el.autocomplete, el.getAttribute?.('aria-label'), el.getAttribute?.('placeholder')].join(' '));
+      }
+      function peekAt(fx, fy) {
+        const {el} = at(fx, fy);
+        if (!el) return {label: '', secret: false};
+        const label = summary(el.getAttribute?.('aria-label') || el.innerText || el.value || el.getAttribute?.('placeholder') ||
+          el.getAttribute?.('title') || el.tagName.toLowerCase());
+        return {label, secret: guarded(el)};
+      }
+      function dot(x, y) {
+        const d = document.createElement('div');
+        d.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;width:26px;height:26px;border-radius:50%;' +
+          `left:${x - 13}px;top:${y - 13}px;background:#9bdeff55;border:2px solid #9bdeff;box-shadow:0 0 18px #9bdeff;transition:all .5s`;
+        document.documentElement.appendChild(d);
+        setTimeout(() => { d.style.opacity = '0'; d.style.transform = 'scale(1.8)'; setTimeout(() => d.remove(), 550); }, 700);
+      }
+      function tapAt(fx, fy, value) {
+        const {el, x, y} = at(fx, fy);
+        if (!el) return {message: 'There is nothing there to tap.'};
+        if (guarded(el)) return {message: 'That is a password or payment field. Noah needs to fill it himself.'};
+        const label = peekAt(fx, fy).label;
+        dot(x, y);
+        ring(el, false);
+        if (typeof value === 'string' && value.length) {
+          if (value.length > 4000) return {message: 'Text too long. Skipped.'};
+          el.focus?.();
+          if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+            const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+            Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value);
+            el.dispatchEvent(new Event('input', {bubbles: true}));
+            el.dispatchEvent(new Event('change', {bubbles: true}));
+          } else if (el.isContentEditable) {
+            document.execCommand('insertText', false, value);
+          } else {
+            return {message: 'That spot is not a text field.'};
+          }
+          return {message: 'Typed into ' + label};
+        }
+        el.focus?.();
+        setTimeout(() => { if (el.isConnected) el.click(); }, 220);
+        return {message: 'Tapped ' + label};
+      }
+      function scrollPage(direction) {
+        scrollBy({top: (direction === 'up' ? -1 : 1) * innerHeight * 0.8, behavior: 'smooth'});
+        return {message: 'Scrolled ' + (direction === 'up' ? 'up' : 'down')};
+      }
+      return {inspect, perform, highlight, peekAt, tapAt, scrollPage};
     })();
     """#
 }

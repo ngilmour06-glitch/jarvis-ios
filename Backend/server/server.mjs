@@ -15,16 +15,22 @@ const instructions = [
   'The prompt may contain the task and the latest instruction from Noah; the latest instruction takes priority and may change the plan.',
   'When a step needs Noah himself (signing in, a password, a verification code, a CAPTCHA, payment details, or a choice only he can make), stop and answer asking him to do it and to say continue when done.',
   'If history notes that Noah took over, read the tab again before acting; the page may have changed.',
-  'Answers are spoken aloud: keep them to one or two short sentences and address Noah as sir.'
+  'Answers are spoken aloud: keep them to one or two short sentences and address Noah as sir.',
+  'A screenshot of what Noah currently sees in the active tab may be included; you and Noah are looking at the same screen and working together.',
+  'Questions about what is on screen can be answered directly from the screenshot.',
+  'To press something visible that is not in the control list, use tap with x and y as fractions from 0 to 1 of the visible width and height; add value to type that text into the tapped field.',
+  'Use scroll with value "down" or "up" to see more of the page. Prefer click and fill with control IDs when the control is listed.'
 ].join(' ');
 
 const properties = {
-  type: {type: 'string', enum: ['read', 'open', 'click', 'fill', 'answer']},
+  type: {type: 'string', enum: ['read', 'open', 'click', 'fill', 'tap', 'scroll', 'answer']},
   tab: {type: ['integer', 'null']},
   control: {type: ['integer', 'null']},
   url: {type: ['string', 'null']},
   value: {type: ['string', 'null']},
-  text: {type: ['string', 'null']}
+  text: {type: ['string', 'null']},
+  x: {type: ['number', 'null']},
+  y: {type: ['number', 'null']}
 };
 
 function equal(left, right) {
@@ -72,7 +78,9 @@ export function makeHandler({accessToken, apiKey, model = 'gpt-4o-mini', request
       if (typeof input?.prompt !== 'string' || !input.prompt.trim() ||
           input.prompt.length > 4000 || !Array.isArray(input.history) ||
           input.history.length > 14 || !Number.isInteger(input.tabCount) ||
-          input.tabCount < 1 || input.tabCount > 15) {
+          input.tabCount < 1 || input.tabCount > 15 ||
+          (input.screenshot !== undefined && (typeof input.screenshot !== 'string' ||
+            !/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(input.screenshot) || input.screenshot.length > 450_000))) {
         return reply(400, {error: 'Invalid request'});
       }
     } catch {
@@ -84,10 +92,13 @@ export function makeHandler({accessToken, apiKey, model = 'gpt-4o-mini', request
         method: 'POST',
         headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey},
         body: JSON.stringify({
-          model, instructions, input: JSON.stringify({
-            ...input,
-            conversation: conversationContext?.() || ''
-          }), store: false,
+          model, instructions, input: (() => {
+            const {screenshot, ...rest} = input;
+            const text = JSON.stringify({...rest, conversation: conversationContext?.() || ''});
+            return screenshot
+              ? [{role: 'user', content: [{type: 'input_text', text}, {type: 'input_image', image_url: screenshot, detail: 'high'}]}]
+              : text;
+          })(), store: false,
           max_output_tokens: 1200,
           text: {format: {type: 'json_schema', name: 'browser_step', strict: true,
             schema: {type: 'object', properties, required: Object.keys(properties), additionalProperties: false}}}
