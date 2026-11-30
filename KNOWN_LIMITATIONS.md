@@ -12,3 +12,10 @@ What iOS or the platforms don't allow, and what JARVIS does instead.
 | Replace Siri | Not allowed | "Ask JARVIS" phrases via App Intents |
 | Always-listening wake word | Background mic access isn't allowed for this | Push-to-talk and a hands-free mode while the app is open |
 | Handle passwords, codes, payments | Blocked by design in the planner | JARVIS stops and hands control back |
+
+## JARVIS Browser vs Safari
+
+The JARVIS Browser (inside the app) is the one JARVIS can drive on request,
+including tasks queued from Claude. It has its own logins, separate from
+Safari's, because iOS doesn't let apps read Safari's cookies. Tasks still
+run only while the JARVIS app is open; iOS suspends apps in the background.

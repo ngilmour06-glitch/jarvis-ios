@@ -53,6 +53,19 @@ Safari extension on device, TestFlight install) are marked "needs device".
   Safari extension). "Upload succeeded"; processing at Apple. 📱 install + test.
   Note: Apple warns builds must use the iOS 27 SDK from April 2027.
 
+### 2026-11-29 (evening)
+- Noah's target clarified: Claude/ChatGPT-style app, Safari panel that acts
+  while he watches, JARVIS acting in a browser on request, JARVIS as a
+  Claude connector. iOS can't drive Safari in the background → in-app
+  JARVIS Browser is the "jump in anytime" path (see KNOWN_LIMITATIONS.md).
+- Chat UI rework (drawer, new chat, bubbles, composer + menu). ✅ CI.
+- JARVIS Browser: WKWebView agent on /plan, isolated script world,
+  highlights targets, approvals (toggle), stop, take-over, saves runs to
+  chat, runs queued tasks. ✅ CI build + tests. 📱 needs device.
+- Claude connector: /mcp/<HMAC key> with 7 tools. ✅ tests (SQLite +
+  Postgres), ✅ deployed (wrong key → 404). App shows/copies the address.
+- **TestFlight build 5** (0.2.0) uploaded from jarvis-dev@bcda16b, app only.
+
 ## Blockers
 - TestFlight with the extension needs a provisioning profile for
   com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
