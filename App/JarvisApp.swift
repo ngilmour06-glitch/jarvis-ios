@@ -4,8 +4,7 @@ import SwiftUI
 struct JarvisApp: App {
     var body: some Scene {
         WindowGroup {
-            JarvisView()
-                .preferredColorScheme(.dark)
+            OrbHomeView()
         }
     }
 }

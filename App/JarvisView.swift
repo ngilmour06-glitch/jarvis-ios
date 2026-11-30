@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct JarvisView: View {
+    var onClose: (() -> Void)?
     @AppStorage("jarvis.server") private var server = ""
     @AppStorage("jarvis.conversation") private var conversationID = 1
     @State private var conversations: [JarvisConversation] = []
@@ -29,6 +30,10 @@ struct JarvisView: View {
     private var client: JarvisClient? {
         guard let url = Self.serverURL(server), !token.isEmpty else { return nil }
         return JarvisClient(baseURL: url, token: token)
+    }
+
+    init(onClose: (() -> Void)? = nil) {
+        self.onClose = onClose
     }
 
     var body: some View {
@@ -113,6 +118,12 @@ struct JarvisView: View {
 
     private var header: some View {
         HStack(spacing: 4) {
+            if let onClose {
+                Button { voiceOut.stop(); onClose() } label: {
+                    Image(systemName: "circle.circle.fill").font(.title3).frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Back to JARVIS orb")
+            }
             Button { threads = true } label: {
                 Image(systemName: "line.3.horizontal").font(.title3).frame(width: 44, height: 44)
             }

@@ -106,3 +106,12 @@ final class ConnectorTests: XCTestCase {
                        "663210514af49b115cd09b26b8c67e04725a2d41")
     }
 }
+
+final class VoiceChoiceTests: XCTestCase {
+    func testPrefersABritishVoice() {
+        // Simulators ship at least a compact en-GB voice.
+        if let voice = VoiceOutput.preferredVoice() {
+            XCTAssertEqual(voice.language, "en-GB")
+        }
+    }
+}

@@ -7,6 +7,8 @@ import SwiftUI
 final class VoiceInput: ObservableObject {
     @Published private(set) var listening = false
     @Published private(set) var transcript = ""
+    /// Microphone loudness 0...1, for the orb.
+    @Published private(set) var level: Float = 0
     @Published var problem = ""
 
     private let recognizer = SFSpeechRecognizer(locale: Locale.current) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
@@ -50,7 +52,9 @@ final class VoiceInput: ObservableObject {
                 return
             }
             input.removeTap(onBus: 0)
-            Self.feed(input, into: request, format: format)
+            Self.feed(input, into: request, format: format) { [weak self] value in
+                Task { @MainActor in self?.level = value }
+            }
             engine.prepare()
             try engine.start()
             listening = true
@@ -75,15 +79,22 @@ final class VoiceInput: ObservableObject {
         request = nil
         task = nil
         listening = false
+        level = 0
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     /// Audio arrives on a real-time thread, so this closure must not be main-actor isolated.
     nonisolated private static func feed(_ input: AVAudioInputNode,
                                          into request: SFSpeechAudioBufferRecognitionRequest,
-                                         format: AVAudioFormat) {
+                                         format: AVAudioFormat,
+                                         level: @escaping @Sendable (Float) -> Void) {
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             request.append(buffer)
+            guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+            var sum: Float = 0
+            for i in 0..<Int(buffer.frameLength) { sum += samples[i] * samples[i] }
+            let rms = (sum / Float(buffer.frameLength)).squareRoot()
+            level(min(1, rms * 12))
         }
     }
 
@@ -109,24 +120,76 @@ final class VoiceInput: ObservableObject {
     }
 }
 
-/// Reads JARVIS replies aloud.
+/// Reads JARVIS replies aloud in the best British male voice on the device.
 @MainActor
-final class VoiceOutput: ObservableObject {
+final class VoiceOutput: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    @Published private(set) var speaking = false
+    /// Bumps on every spoken word, so the orb can pulse with speech.
+    @Published private(set) var beat = 0
     private let synthesizer = AVSpeechSynthesizer()
+    private var finished: (() -> Void)?
 
-    func speak(_ text: String) {
+    override init() {
+        super.init()
+        synthesizer.delegate = self
+    }
+
+    func speak(_ text: String, then: (() -> Void)? = nil) {
         let clean = Self.plain(text)
-        guard !clean.isEmpty else { return }
+        guard !clean.isEmpty else { then?(); return }
         synthesizer.stopSpeaking(at: .immediate)
+        finished = then
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
         try? AVAudioSession.sharedInstance().setActive(true)
         let utterance = AVSpeechUtterance(string: clean)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-GB") ?? AVSpeechSynthesisVoice(language: "en-US")
-        utterance.rate = AVSpeechUtteranceDefaultSpeechRate
+        utterance.voice = Self.preferredVoice()
+        utterance.rate = AVSpeechUtteranceDefaultSpeechRate * 0.96
+        utterance.pitchMultiplier = 0.92
+        utterance.postUtteranceDelay = 0.05
+        speaking = true
         synthesizer.speak(utterance)
     }
 
-    func stop() { synthesizer.stopSpeaking(at: .immediate) }
+    func stop() {
+        finished = nil
+        synthesizer.stopSpeaking(at: .immediate)
+        speaking = false
+    }
+
+    /// Daniel (en-GB) at the best installed quality, else any British male voice.
+    nonisolated static func preferredVoice() -> AVSpeechSynthesisVoice? {
+        let british = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-GB" }
+        func rank(_ voice: AVSpeechSynthesisVoice) -> Int {
+            switch voice.quality {
+            case .premium: return 3
+            case .enhanced: return 2
+            default: return 1
+            }
+        }
+        let best = { (voices: [AVSpeechSynthesisVoice]) in voices.max { rank($0) < rank($1) } }
+        return best(british.filter { $0.name.contains("Daniel") })
+            ?? best(british.filter { $0.gender == .male })
+            ?? best(british)
+            ?? AVSpeechSynthesisVoice(language: "en-GB")
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange,
+                                       utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.beat &+= 1 }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            self.speaking = false
+            let next = self.finished
+            self.finished = nil
+            next?()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+        Task { @MainActor in self.speaking = false }
+    }
 
     /// Strips Markdown symbols so they aren't read out.
     nonisolated static func plain(_ text: String) -> String {
