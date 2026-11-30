@@ -82,6 +82,12 @@ Safari extension on device, TestFlight install) are marked "needs device".
   voice or graphics. ✅ CI.
 - **TestFlight build 7** with orb + Safari extension, auto-added to group.
 
+- Noah installed build 6 on iPhone (TestFlight shows "Installed 0.2.0 (6)").
+- Natural voice: backend /speak (OpenAI gpt-4o-mini-tts, voice "fable",
+  calm British delivery) ✅ tests + deployed; app plays it with the orb
+  pulsing to real loudness, falls back to Daniel; toggle "Natural voice".
+- **TestFlight build 8** uploaded and auto-added to JARVIS Internal.
+
 ## Blockers
 - TestFlight with the extension needs a provisioning profile for
   com.noahgilmour.jarvis.safari. The kat-app release workflow only fetches
