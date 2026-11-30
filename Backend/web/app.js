@@ -5,6 +5,18 @@ const messages = document.querySelector('#messages');
 let token;
 let displayed;
 
+// Opened by "Set up Safari panel" in the app. If the JARVIS extension had been on,
+// it would already have taken and removed this link fragment.
+if (location.hash.startsWith('#jarvis-pair=')) {
+  history.replaceState(null, '', location.pathname);
+  const hint = document.createElement('p');
+  hint.setAttribute('role', 'status');
+  hint.style.cssText = 'color:#ffcf8a;line-height:1.45';
+  hint.textContent = 'The JARVIS Safari extension is not on yet. Go to Settings → Apps → Safari → Extensions → JARVIS, ' +
+    'turn it on and allow All Websites. Then tap Set up Safari panel in the JARVIS app again.';
+  access.before(hint);
+}
+
 async function call(path, body) {
   const response = await fetch(path, {
     method: body ? 'POST' : 'GET',
