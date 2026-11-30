@@ -80,3 +80,21 @@ final class StreamAndMarkdownTests: XCTestCase {
         XCTAssertEqual(String(JarvisView.rich("plain\nlines").characters), "plain\nlines")
     }
 }
+
+final class BrowserTests: XCTestCase {
+    func testAddressParsing() {
+        XCTAssertEqual(BrowserAgent.webURL("apple.com")?.absoluteString, "https://apple.com")
+        XCTAssertEqual(BrowserAgent.webURL("https://example.com/a?b=1")?.host, "example.com")
+        XCTAssertNil(BrowserAgent.webURL("best pizza near me"))
+        XCTAssertNil(BrowserAgent.webURL("javascript:alert(1)"))
+        XCTAssertNil(BrowserAgent.webURL("file:///etc/passwd"))
+    }
+
+    func testPlanActionRoundTrip() throws {
+        let json = #"{"type":"click","tab":0,"control":3,"url":null,"value":null,"text":null}"#
+        let action = try JSONDecoder().decode(PlanAction.self, from: Data(json.utf8))
+        XCTAssertEqual(action.control, 3)
+        XCTAssertTrue(action.dictionary["url"] is NSNull)
+        XCTAssertTrue(JSONSerialization.isValidJSONObject(["action": action.dictionary]))
+    }
+}

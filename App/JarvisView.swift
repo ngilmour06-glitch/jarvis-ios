@@ -18,6 +18,7 @@ struct JarvisView: View {
     @State private var status = ""
     @State private var settings = false
     @State private var revealed = false
+    @State private var browser: BrowserLaunch?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
@@ -34,7 +35,7 @@ struct JarvisView: View {
             header
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
+                    LazyVStack(alignment: .leading, spacing: 18) {
                         if messages.isEmpty { introduction }
                         ForEach(messages) { message in
                             messageCard(message).id(message.id)
@@ -78,6 +79,14 @@ struct JarvisView: View {
                 status = "Connected."
             }
         }
+        .fullScreenCover(item: $browser) { launch in
+            if let client {
+                BrowserAgentView(client: client, launch: launch) { summary in
+                    status = summary
+                    Task { await refresh(client) }
+                }
+            }
+        }
         .sheet(isPresented: $threads) {
             if let client {
                 ConversationsView(client: client, selected: conversationID) { id in
@@ -102,39 +111,35 @@ struct JarvisView: View {
     }
 
     private var header: some View {
-        HStack {
+        HStack(spacing: 4) {
             Button { threads = true } label: {
-                Image(systemName: "list.bullet")
-                    .frame(width: 44, height: 44)
+                Image(systemName: "line.3.horizontal").font(.title3).frame(width: 44, height: 44)
             }
-            .accessibilityLabel("Conversations")
+            .accessibilityLabel("Chats")
+            .disabled(client == nil)
+            Spacer()
+            VStack(spacing: 1) {
+                Text("JARVIS").font(.system(.headline, design: .monospaced)).tracking(5)
+                Text(currentTitle ?? "Main").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button { newChat() } label: {
+                Image(systemName: "square.and.pencil").font(.title3).frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("New chat")
             .disabled(busy || client == nil)
-            Spacer()
-            VStack(spacing: 2) {
-                Text("JARVIS")
-                    .font(.system(.headline, design: .monospaced))
-                    .tracking(5)
-                if let title = currentTitle {
-                    Text(title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-            }
-            Spacer()
-            Button {
-                speakReplies.toggle()
-                if !speakReplies { voiceOut.stop() }
+            Menu {
+                Button { browser = BrowserLaunch(goal: nil) } label: { Label("JARVIS Browser", systemImage: "globe") }
+                    .disabled(client == nil)
+                Toggle(isOn: $speakReplies) { Label("Read replies aloud", systemImage: "speaker.wave.2") }
+                Button { settings = true } label: { Label("Connection & help", systemImage: "gearshape") }
             } label: {
-                Image(systemName: speakReplies ? "speaker.wave.2.fill" : "speaker.slash")
-                    .frame(width: 44, height: 44)
+                Image(systemName: "ellipsis.circle").font(.title3).frame(width: 44, height: 44)
             }
-            .accessibilityLabel(speakReplies ? "Stop reading replies aloud" : "Read replies aloud")
-            Button { settings = true } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .frame(width: 44, height: 44)
-            }
-            .accessibilityLabel("Connection settings")
-            .disabled(busy)
+            .accessibilityLabel("More")
+            .onChange(of: speakReplies) { _, on in if !on { voiceOut.stop() } }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 12)
         .overlay(alignment: .bottom) { Divider() }
     }
 
@@ -158,60 +163,123 @@ struct JarvisView: View {
         .opacity(revealed ? 1 : 0)
     }
 
+    @ViewBuilder
     private func messageCard(_ message: JarvisMessage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(message.role == "assistant" ? "JARVIS" : "YOU")
-                .font(.caption.monospaced().weight(.semibold))
-                .foregroundStyle(ice)
-            Text(Self.rich(message.text)).textSelection(.enabled)
-            if let state = message.state {
-                Text("Safari · " + state.capitalized).font(.caption).foregroundStyle(.secondary)
+        if message.role == "assistant" {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "waveform.circle.fill").font(.title3).foregroundStyle(ice)
+                    .accessibilityHidden(true)
+                Text(Self.rich(message.text)).textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            if let result = message.result {
-                Text(Self.rich(result)).textSelection(.enabled)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("JARVIS: " + message.text)
+        } else {
+            VStack(alignment: .trailing, spacing: 6) {
+                Text(Self.rich(message.text)).textSelection(.enabled)
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(ice.opacity(0.16), in: RoundedRectangle(cornerRadius: 18))
+                if let state = message.state {
+                    Label(taskLabel(state), systemImage: state == "done" ? "checkmark.circle" : "clock")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let result = message.result {
+                    Text(Self.rich(result)).textSelection(.enabled)
+                        .font(.callout)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 12))
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 48)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(.white.opacity(0.055), in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private func taskLabel(_ state: String) -> String {
+        switch state {
+        case "queued": return "Browser task queued"
+        case "running": return "Browser task running"
+        case "done": return "Browser task done"
+        default: return "Browser task · " + state
+        }
+    }
+
+    private var canSend: Bool {
+        !busy && client != nil && !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && prompt.utf16.count <= 4000
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 8) {
             if !status.isEmpty { Text(status).font(.footnote).foregroundStyle(ice) }
             if !voiceIn.problem.isEmpty { Text(voiceIn.problem).font(.footnote).foregroundStyle(.orange) }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField(voiceIn.listening ? "Listening…" : "Message JARVIS", text: $prompt, axis: .vertical)
-                    .lineLimit(1...5)
-                    .padding(12)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                Button {
-                    voiceOut.stop()
-                    Task { await voiceIn.toggle() }
+            HStack(alignment: .bottom, spacing: 6) {
+                Menu {
+                    Button { startBrowserTask() } label: { Label("Do it in JARVIS Browser", systemImage: "globe") }
+                    Button { submit(.task) } label: { Label("Send to Safari", systemImage: "safari") }
+                    Button { browser = BrowserLaunch(goal: nil) } label: { Label("Open JARVIS Browser", systemImage: "rectangle.on.rectangle") }
                 } label: {
-                    Image(systemName: voiceIn.listening ? "stop.circle.fill" : "mic.fill")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .background(voiceIn.listening ? ice.opacity(0.3) : .white.opacity(0.08), in: Circle())
-                        .symbolEffect(.pulse, isActive: voiceIn.listening && !reduceMotion)
+                    Image(systemName: "plus").font(.title3.weight(.medium)).frame(width: 40, height: 40)
                 }
-                .accessibilityLabel(voiceIn.listening ? "Stop listening" : "Speak to JARVIS")
+                .accessibilityLabel("Browser actions")
                 .disabled(busy || client == nil)
+                TextField(voiceIn.listening ? "Listening…" : "Message JARVIS", text: $prompt, axis: .vertical)
+                    .lineLimit(1...6)
+                    .padding(.vertical, 10)
+                if canSend {
+                    Button { voiceIn.stop(); submit(.chat) } label: {
+                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 32)).foregroundStyle(ice)
+                    }
+                    .accessibilityLabel("Send")
+                } else {
+                    Button {
+                        voiceOut.stop()
+                        Task { await voiceIn.toggle() }
+                    } label: {
+                        Image(systemName: voiceIn.listening ? "stop.circle.fill" : "mic")
+                            .font(.title3).frame(width: 40, height: 40)
+                            .symbolEffect(.pulse, isActive: voiceIn.listening && !reduceMotion)
+                    }
+                    .accessibilityLabel(voiceIn.listening ? "Stop listening" : "Speak to JARVIS")
+                    .disabled(busy || client == nil)
+                }
             }
+            .padding(.horizontal, 8)
+            .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).strokeBorder(ice.opacity(0.18)))
             .onChange(of: voiceIn.transcript) { _, text in
                 if voiceIn.listening || !text.isEmpty { prompt = text }
             }
-            HStack {
-                Button("Send") { voiceIn.stop(); submit(.chat) }.buttonStyle(.borderedProminent)
-                Button("Send to Safari") { submit(.task) }.buttonStyle(.bordered)
-                Spacer()
-                if busy { ProgressView().accessibilityLabel("Working") }
-            }
-            .disabled(busy || client == nil || prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                      || prompt.utf16.count > 4000)
+            if busy { ProgressView().frame(maxWidth: .infinity).accessibilityLabel("Working") }
         }
-        .padding(16)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
         .background(.ultraThinMaterial)
+    }
+
+    @MainActor private func startBrowserTask() {
+        let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text.utf16.count <= 4000 else {
+            browser = BrowserLaunch(goal: nil)
+            return
+        }
+        prompt = ""
+        browser = BrowserLaunch(goal: text, conversation: conversationID)
+    }
+
+    @MainActor private func newChat() {
+        guard let client, !busy else { return }
+        Task {
+            do {
+                let item = try await client.createConversation()
+                messages = []
+                spokenID = nil
+                status = ""
+                conversationID = item.id
+                await loadTitles(client)
+            } catch { status = error.localizedDescription }
+        }
     }
 
     @MainActor private func submit(_ route: JarvisClient.Route) {
@@ -237,7 +305,7 @@ struct JarvisView: View {
                 } else {
                     try await client.submit(text, to: route, conversation: conversationID)
                     if prompt.trimmingCharacters(in: .whitespacesAndNewlines) == text { prompt = "" }
-                    status = "Queued. In Safari, open JARVIS from the Extensions menu and tap Run from JARVIS."
+                    status = "Queued. Run it from the JARVIS panel in Safari, or from JARVIS Browser here."
                 }
                 await refresh(client)
             } catch {

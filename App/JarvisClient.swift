@@ -34,6 +34,36 @@ struct JarvisStreamEvent: Decodable, Equatable {
     }
 }
 
+struct JarvisTaskItem: Decodable, Identifiable, Hashable, Sendable {
+    let id: Int
+    let prompt: String
+    let state: String?
+    let conversation: Int?
+}
+
+struct JarvisClaim: Decodable, Sendable {
+    let id: Int
+    let prompt: String
+    let lease: String
+}
+
+/// One step from the browser planner (/plan).
+struct PlanAction: Codable, Equatable, Sendable {
+    let type: String
+    let tab: Int?
+    let control: Int?
+    let url: String?
+    let value: String?
+    let text: String?
+
+    var dictionary: [String: Any] {
+        var d: [String: Any] = ["type": type]
+        d["tab"] = tab ?? NSNull(); d["control"] = control ?? NSNull()
+        d["url"] = url ?? NSNull(); d["value"] = value ?? NSNull(); d["text"] = text ?? NSNull()
+        return d
+    }
+}
+
 struct JarvisClient: Sendable {
     let baseURL: URL
     let token: String
@@ -84,6 +114,31 @@ struct JarvisClient: Sendable {
 
     func submit(_ prompt: String, to route: Route, conversation: Int = 1) async throws {
         _ = try await request(route.rawValue, body: ["prompt": prompt, "conversation": conversation])
+    }
+
+    func tasks() async throws -> [JarvisTaskItem] {
+        struct Response: Decodable { let tasks: [JarvisTaskItem] }
+        return try JSONDecoder().decode(Response.self, from: try await request("tasks")).tasks
+    }
+
+    /// Queues a browser task in a conversation and returns its ID.
+    func queue(_ prompt: String, conversation: Int) async throws -> Int {
+        struct Created: Decodable { let id: Int }
+        let data = try await request(Route.task.rawValue, body: ["prompt": prompt, "conversation": conversation])
+        return try JSONDecoder().decode(Created.self, from: data).id
+    }
+
+    func claim(_ id: Int) async throws -> JarvisClaim {
+        try JSONDecoder().decode(JarvisClaim.self, from: try await request("claim", body: ["id": id]))
+    }
+
+    func finish(_ id: Int, lease: String, result: String) async throws {
+        _ = try await request("finish", body: ["id": id, "lease": lease, "result": String(result.prefix(12000))])
+    }
+
+    /// Asks the planner for the next browser step.
+    func plan(_ body: [String: Any]) async throws -> PlanAction {
+        try JSONDecoder().decode(PlanAction.self, from: try await request("plan", body: body, timeout: 40))
     }
 
     func memories() async throws -> [JarvisMemory] {
@@ -145,10 +200,11 @@ struct JarvisClient: Sendable {
         return parts.url
     }
 
-    private func request(_ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil) async throws -> Data {
+    private func request(_ path: String, query: [URLQueryItem] = [], body: [String: Any]? = nil,
+                         timeout: TimeInterval = 35) async throws -> Data {
         guard let url = Self.url(base: baseURL, path: path, query: query) else { throw JarvisError.invalidResponse }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 35
+        request.timeoutInterval = timeout
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         if let body {
             request.httpMethod = "POST"
