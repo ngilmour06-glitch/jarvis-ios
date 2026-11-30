@@ -80,6 +80,11 @@ jobs:
             test -f "$appex/$f" || { echo "Missing $f in $appex"; ls -R "$appex"; exit 1; }
           done
           /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$appex/Info.plist"
+          widgets=build/simulator/Build/Products/Debug-iphonesimulator/Jarvis.app/PlugIns/JarvisWidgets.appex
+          test -d "$widgets" || { echo "Widgets extension missing"; exit 1; }
+          /usr/libexec/PlistBuddy -c 'Print :NSExtension:NSExtensionPointIdentifier' "$widgets/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes:0:CFBundleURLSchemes:0' \
+            build/simulator/Build/Products/Debug-iphonesimulator/Jarvis.app/Info.plist
       - name: Launch JARVIS
         run: |
           set -euo pipefail

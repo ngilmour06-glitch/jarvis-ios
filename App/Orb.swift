@@ -201,6 +201,15 @@ struct OrbHomeView: View {
             if !on && mood == .listening { finishListening() }
         }
         .onChange(of: voiceIn.problem) { _, text in if !text.isEmpty { caption = text; endConversation() } }
+        .onOpenURL { url in
+            // jarvis://listen from the widget, Control Center or Action button.
+            guard url.scheme == "jarvis", url.host == "listen" else { return }
+            showChats = false
+            endConversation()
+            guard client != nil else { return }
+            talking = true
+            listen()
+        }
     }
 
     private var status: String {

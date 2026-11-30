@@ -5,7 +5,7 @@ Writes a base64 zip containing project.yml and App/. The Safari extension and
 test targets are left out until the extension has its own provisioning profile
 (the release workflow signs only com.noahgilmour.jarvis).
 
-Usage: make_snapshot.py OUTPUT_B64 [--with-extension]
+Usage: make_snapshot.py OUTPUT_B64 [--with-extension]  (Safari extension + widgets)
 """
 import base64, io, sys, zipfile
 from pathlib import Path
@@ -22,11 +22,15 @@ scheme = spec["schemes"]["Jarvis"]
 scheme.pop("test", None)
 scheme["build"]["targets"] = {"Jarvis": "all"}
 files = ["project.yml"] + [p for p in sorted((root / "App").rglob("*")) if p.is_file()]
+files += [p for p in sorted((root / "Support").rglob("*")) if p.is_file()]
+extensions = {"JarvisSafari": "Extension", "JarvisWidgets": "Widgets"}
 if with_extension:
-    scheme["build"]["targets"]["JarvisSafari"] = "all"
-    files += [p for p in sorted((root / "Extension").rglob("*")) if p.is_file()]
+    for name, folder in extensions.items():
+        scheme["build"]["targets"][name] = "all"
+        files += [p for p in sorted((root / folder).rglob("*")) if p.is_file()]
 else:
-    targets.pop("JarvisSafari", None)
+    for name in extensions:
+        targets.pop(name, None)
     targets["Jarvis"].pop("dependencies", None)
 
 buffer = io.BytesIO()
