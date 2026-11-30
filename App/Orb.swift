@@ -153,22 +153,18 @@ struct OrbHomeView: View {
                 .ignoresSafeArea()
             VStack(spacing: 0) {
                 HStack {
-                    Text("J.A.R.V.I.S.")
-                        .font(.system(.footnote, design: .monospaced).weight(.semibold))
-                        .tracking(4)
-                        .foregroundStyle(.white.opacity(0.5))
                     Spacer()
                     if client != nil {
                         Button { openBrowser() } label: {
                             Image(systemName: "globe").font(.body).frame(width: 40, height: 40)
                         }
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(.white.opacity(0.22))
                         .accessibilityLabel("JARVIS Browser")
                     }
                     Button { openSettings() } label: {
                         Image(systemName: "gearshape").font(.body).frame(width: 40, height: 40)
                     }
-                    .foregroundStyle(.white.opacity(0.45))
+                    .foregroundStyle(.white.opacity(0.22))
                     .accessibilityLabel("Connection and help")
                 }
                 .padding(.horizontal, 20).padding(.top, 6)
@@ -177,19 +173,8 @@ struct OrbHomeView: View {
                     .onTapGesture { tapOrb() }
                     .onLongPressGesture(minimumDuration: 0.6) { endConversation() }
                     .padding(.top, 10)
-                Text(status)
-                    .font(.system(.caption2, design: .monospaced))
-                    .tracking(2)
-                    .foregroundStyle(blue.opacity(0.7))
                 transcript
-                if talking {
-                    Button("End") { endConversation() }
-                        .font(.callout.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.8))
-                        .padding(.horizontal, 22).padding(.vertical, 10)
-                        .background(.white.opacity(0.07), in: Capsule())
-                        .padding(.bottom, 14)
-                }
+                    .accessibilityLabel(status)
             }
         }
         .preferredColorScheme(.dark)
@@ -377,10 +362,10 @@ struct OrbHomeView: View {
 
     /// Opens every visit with "Hello, sir.", then listens.
     private func greet() {
-        guard client != nil, !showSettings, browser == nil, mood == .idle, !talking,
+        guard !showSettings, browser == nil, mood == .idle, !talking,
               Date().timeIntervalSince(greetedAt) > 3 else { return }
         greetedAt = Date()
-        talking = true
+        talking = client != nil
         say("Hello, sir.", greeting: true)
     }
 
