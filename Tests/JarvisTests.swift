@@ -143,3 +143,31 @@ final class TranscriptRevealTests: XCTestCase {
         XCTAssertEqual(revealWords(line, fraction: 2), line)
     }
 }
+
+final class BrowserVoiceTests: XCTestCase {
+    func testOpenBrowserCommands() {
+        XCTAssertEqual(OrbHomeView.browserCommand("Jarvis, open your browser."), "")
+        XCTAssertEqual(OrbHomeView.browserCommand("open the browser and find a table for two tonight"), "find a table for two tonight")
+        XCTAssertEqual(OrbHomeView.browserCommand("Hey Jarvis can you pull up your browser"), "")
+        XCTAssertNil(OrbHomeView.browserCommand("what's the weather"))
+        XCTAssertNil(OrbHomeView.browserCommand("tell me about browser history"))
+    }
+
+    func testSpokenCommandsWhileBrowsing() {
+        XCTAssertEqual(BrowserCommand.parse("Stop.", awaitingApproval: false), .stop)
+        XCTAssertEqual(BrowserCommand.parse("hold on", awaitingApproval: false), .pause)
+        XCTAssertEqual(BrowserCommand.parse("Continue", awaitingApproval: false), .resume)
+        XCTAssertEqual(BrowserCommand.parse("yes", awaitingApproval: true), .approve)
+        XCTAssertEqual(BrowserCommand.parse("no", awaitingApproval: true), .deny)
+        XCTAssertEqual(BrowserCommand.parse("pick the second one", awaitingApproval: false), .instruct("pick the second one"))
+        XCTAssertEqual(BrowserCommand.parse("yes", awaitingApproval: false), .instruct("yes"))
+    }
+
+    func testRiskyClicksNeedConfirmation() {
+        XCTAssertTrue(BrowserCommand.isRisky("Place order"))
+        XCTAssertTrue(BrowserCommand.isRisky("Book now"))
+        XCTAssertTrue(BrowserCommand.isRisky("Delete account"))
+        XCTAssertFalse(BrowserCommand.isRisky("Next page"))
+        XCTAssertFalse(BrowserCommand.isRisky("Booking.com"))
+    }
+}

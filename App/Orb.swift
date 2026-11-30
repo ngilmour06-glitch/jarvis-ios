@@ -255,6 +255,18 @@ struct OrbHomeView: View {
         .frame(maxHeight: .infinity)
     }
 
+    /// "Open your browser" (optionally "… and find X") → the task for the browser, or nil if not a browser command.
+    static func browserCommand(_ text: String) -> String? {
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?")))
+        let pattern = #"^(?:hey\s+)?(?:jarvis[,\s]+)?(?:please\s+|can you\s+|could you\s+)?(?:open|launch|pull up|bring up|start|go to)\s+(?:up\s+)?(?:your|the|my|a)?\s*browser(?:\s*(?:,|and|to|then)\s*(?:then\s+)?(.+))?$"#
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let match = regex.firstMatch(in: clean, range: NSRange(clean.startIndex..., in: clean)) else { return nil }
+        if let range = Range(match.range(at: 1), in: clean) {
+            return String(clean[range]).trimmingCharacters(in: .whitespaces)
+        }
+        return ""
+    }
+
     private var status: String {
         if client == nil { return "TAP TO CONNECT" }
         switch mood {
@@ -331,6 +343,12 @@ struct OrbHomeView: View {
         guard !heard.isEmpty, let client else {
             mood = .idle
             talking = false
+            return
+        }
+        if let task = Self.browserCommand(heard) {
+            talking = false
+            mood = .idle
+            browser = BrowserLaunch(goal: task.isEmpty ? nil : task, conversation: conversationID)
             return
         }
         mood = .thinking

@@ -15,45 +15,132 @@ struct BrowserApproval: Equatable {
     let detail: String?
 }
 
-/// Drives a WKWebView with the same plan → act loop as the Safari extension.
+/// What Noah's words mean while the browser is open.
+enum BrowserCommand: Equatable {
+    case stop, pause, resume, approve, deny
+    case instruct(String)
+
+    static func parse(_ text: String, awaitingApproval: Bool) -> BrowserCommand {
+        let clean = text.lowercased()
+            .trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
+            .replacingOccurrences(of: "jarvis ", with: "")
+        let stop = ["stop", "cancel", "stop stop", "abort", "never mind", "nevermind"]
+        let pause = ["hold on", "wait", "pause", "take over", "let me take over", "let me do it", "hang on", "one second"]
+        let resume = ["continue", "go ahead", "resume", "keep going", "carry on", "done", "i'm done", "im done", "ok continue", "okay continue", "all done"]
+        let yes = ["yes", "yeah", "yep", "do it", "allow", "go for it", "approved", "confirm", "ok", "okay", "sure"]
+        let no = ["no", "nope", "don't", "dont", "deny", "skip"]
+        if stop.contains(clean) { return .stop }
+        if pause.contains(clean) { return .pause }
+        if awaitingApproval && yes.contains(clean) { return .approve }
+        if awaitingApproval && no.contains(clean) { return .deny }
+        if resume.contains(clean) { return awaitingApproval ? .approve : .resume }
+        return .instruct(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    /// Clicks that commit something get confirmed even in hands-free mode.
+    static func isRisky(_ label: String) -> Bool {
+        label.range(of: #"\b(buy|purchase|pay|place order|order now|checkout|check out|confirm|book|reserve|submit|send|post|publish|delete|remove|subscribe|sign up|transfer|donate)\b"#,
+                    options: [.regularExpression, .caseInsensitive]) != nil
+    }
+}
+
+/// Drives one or more WKWebView tabs with the same plan → act loop as the Safari extension.
+/// Keeps the session's history so Noah can steer, pause, take over and continue.
 @MainActor
-final class BrowserAgent: NSObject, ObservableObject {
+final class BrowserAgent: NSObject, ObservableObject, WKUIDelegate {
+    enum Phase: Equatable { case idle, working, paused }
+
     static let home = URL(string: "https://www.google.com")!
 
-    let webView: WKWebView
-    @Published var address = ""
-    @Published var loading = false
-    @Published var running = false
-    @Published var events: [String] = []
-    @Published var answer: String?
-    @Published var approval: BrowserApproval?
-    @Published var askFirst = true
+    @Published private(set) var tabs: [WKWebView] = []
+    @Published var current = 0
+    @Published private(set) var address = ""
+    @Published private(set) var loading = false
+    @Published private(set) var phase: Phase = .idle
+    @Published private(set) var approval: BrowserApproval?
+    @Published private(set) var step = ""          // what he's doing right now
+    @Published var askEveryStep = false
+    /// JARVIS says something (spoken aloud and added to the transcript).
+    var say: ((String) -> Void)?
 
     private let client: JarvisClient
     private let world = WKContentWorld.world(name: "jarvis")
     private var job: Task<Void, Never>?
     private var decision: CheckedContinuation<Bool, Never>?
+    private var resumeSignal: CheckedContinuation<Void, Never>?
     private var stopped = false
+    private var redirected = false
+    private var goal = ""
+    private var latest = ""
+    private var conversation = 1
+    private var history: [[String: Any]] = []
+    private var observed = Set<String>()
     private var watchers: [NSKeyValueObservation] = []
+
+    var webView: WKWebView { tabs.indices.contains(current) ? tabs[current] : tabs[0] }
 
     init(client: JarvisClient) {
         self.client = client
+        super.init()
+        _ = newTab(Self.home)
+    }
+
+    // MARK: Tabs
+
+    private func makeWebView() -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        let script = WKUserScript(source: BrowserAgent.pageScript, injectionTime: .atDocumentEnd,
-                                  forMainFrameOnly: true, in: WKContentWorld.world(name: "jarvis"))
-        config.userContentController.addUserScript(script)
-        webView = WKWebView(frame: .zero, configuration: config)
-        webView.allowsBackForwardNavigationGestures = true
-        super.init()
-        watchers.append(webView.observe(\.url) { [weak self] view, _ in
-            let text = view.url?.absoluteString ?? ""
-            Task { @MainActor in self?.address = text }
+        config.userContentController.addUserScript(WKUserScript(source: BrowserAgent.pageScript, injectionTime: .atDocumentEnd,
+                                                                forMainFrameOnly: true, in: world))
+        let view = WKWebView(frame: .zero, configuration: config)
+        view.allowsBackForwardNavigationGestures = true
+        view.uiDelegate = self
+        watchers.append(view.observe(\.url) { [weak self] web, _ in
+            Task { @MainActor in self?.refreshBar(web) }
         })
-        watchers.append(webView.observe(\.isLoading) { [weak self] view, _ in
-            let value = view.isLoading
-            Task { @MainActor in self?.loading = value }
+        watchers.append(view.observe(\.isLoading) { [weak self] web, _ in
+            Task { @MainActor in self?.refreshBar(web) }
         })
+        return view
+    }
+
+    private func refreshBar(_ web: WKWebView) {
+        guard web === webView else { return }
+        address = web.url?.absoluteString ?? ""
+        loading = web.isLoading
+    }
+
+    @discardableResult
+    func newTab(_ url: URL?) -> Int {
+        let view = makeWebView()
+        if let url { view.load(URLRequest(url: url)) }
+        tabs.append(view)
+        select(tabs.count - 1)
+        return tabs.count - 1
+    }
+
+    func select(_ index: Int) {
+        guard tabs.indices.contains(index) else { return }
+        current = index
+        refreshBar(tabs[index])
+    }
+
+    func closeTab(_ index: Int) {
+        guard tabs.count > 1, tabs.indices.contains(index), phase == .idle else { return }
+        tabs.remove(at: index)
+        select(min(current, tabs.count - 1))
+    }
+
+    func title(_ index: Int) -> String {
+        let view = tabs[index]
+        return view.title?.isEmpty == false ? view.title! : (view.url?.host ?? "New tab")
+    }
+
+    /// Links that open a new window load in the same tab.
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.targetFrame == nil { webView.load(navigationAction.request) }
+        return nil
     }
 
     func go(_ text: String) {
@@ -78,21 +165,63 @@ final class BrowserAgent: NSObject, ObservableObject {
         return url
     }
 
-    func start(goal: String, conversation: Int, task existing: JarvisTaskItem? = nil) {
-        guard !running else { return }
-        let text = goal.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, text.utf16.count <= 4000 else { return }
-        running = true
-        stopped = false
-        events = []
-        answer = nil
-        job = Task { await self.loop(goal: text, conversation: conversation, existing: existing) }
+    // MARK: Talking to him
+
+    /// Everything Noah says or types while the browser is open goes through here.
+    func hear(_ text: String, conversation: Int) {
+        self.conversation = conversation
+        switch BrowserCommand.parse(text, awaitingApproval: approval != nil) {
+        case .stop: stop(); say?("Stopped, sir.")
+        case .pause: takeOver()
+        case .resume: resume()
+        case .approve: respond(true)
+        case .deny: respond(false); say?("Understood. I won't do that.")
+        case .instruct(let words):
+            guard !words.isEmpty else { return }
+            if goal.isEmpty { goal = words }
+            latest = words
+            if phase == .idle {
+                start()
+            } else {
+                // Change of plan mid-task: finish this step, then follow the new instruction.
+                redirected = true
+                respond(false)
+                if phase == .paused { phaseResume() }
+            }
+        }
+    }
+
+    func takeOver() {
+        guard phase == .working else { say?("Go ahead, sir. Tell me when you'd like me to carry on."); return }
+        phase = .paused
+        say?("All yours, sir. Say continue when you're done.")
+    }
+
+    func resume() {
+        if phase == .paused {
+            history.append(["action": ["type": "note"], "result": ["message": "Noah took over and may have changed the page."]])
+            phaseResume()
+            say?("Continuing.")
+        } else if phase == .idle, !goal.isEmpty {
+            latest = "Continue the task from where things are now."
+            history.append(["action": ["type": "note"], "result": ["message": "Noah finished his part and asked to continue."]])
+            start()
+        }
+    }
+
+    private func phaseResume() {
+        phase = .working
+        resumeSignal?.resume()
+        resumeSignal = nil
     }
 
     func stop() {
         stopped = true
         respond(false)
+        if phase == .paused { phaseResume() }
         job?.cancel()
+        phase = .idle
+        step = ""
     }
 
     func respond(_ allowed: Bool) {
@@ -101,27 +230,51 @@ final class BrowserAgent: NSObject, ObservableObject {
         decision = nil
     }
 
-    private func log(_ line: String) {
-        events.append(line)
-        if events.count > 40 { events.removeFirst(events.count - 40) }
+    /// Starts a fresh task, forgetting earlier pages and instructions.
+    func reset() {
+        stop()
+        goal = ""; latest = ""; history = []; observed = []
     }
 
-    private func ask(_ request: BrowserApproval) async -> Bool {
-        guard askFirst else { return true }
+    // MARK: The loop
+
+    private func start() {
+        guard phase == .idle else { return }
+        stopped = false
+        redirected = false
+        phase = .working
+        job = Task { await self.loop() }
+    }
+
+    private func ask(_ request: BrowserApproval, always: Bool = false) async -> Bool {
+        guard askEveryStep || always else { return true }
         approval = request
+        say?(Self.question(request))
         return await withCheckedContinuation { decision = $0 }
     }
 
-    private func waitForPage() async {
-        try? await Task.sleep(for: .milliseconds(300))
-        for _ in 0..<40 where webView.isLoading {
-            try? await Task.sleep(for: .milliseconds(250))
+    nonisolated static func question(_ approval: BrowserApproval) -> String {
+        switch approval.kind {
+        case "fill": return "Shall I type into \(approval.label), sir?"
+        case "open": return "Shall I open \(approval.label)?"
+        default: return "Shall I tap \(approval.label)?"
         }
-        try? await Task.sleep(for: .milliseconds(500))
     }
 
-    private func call(_ source: String, _ arguments: [String: Any] = [:]) async throws -> [String: Any] {
-        let value = try await webView.callAsyncJavaScript(source, arguments: arguments, in: nil, contentWorld: world)
+    private func waitIfPaused() async {
+        while phase == .paused && !stopped {
+            await withCheckedContinuation { resumeSignal = $0 }
+        }
+    }
+
+    private func waitForPage(_ view: WKWebView) async {
+        try? await Task.sleep(for: .milliseconds(300))
+        for _ in 0..<40 where view.isLoading { try? await Task.sleep(for: .milliseconds(250)) }
+        try? await Task.sleep(for: .milliseconds(450))
+    }
+
+    private func call(_ view: WKWebView, _ source: String, _ arguments: [String: Any] = [:]) async throws -> [String: Any] {
+        let value = try await view.callAsyncJavaScript(source, arguments: arguments, in: nil, contentWorld: world)
         guard let json = value as? String, let data = json.data(using: .utf8),
               let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw JarvisError.server("The page could not be read.")
@@ -129,66 +282,84 @@ final class BrowserAgent: NSObject, ObservableObject {
         return object
     }
 
-    private func inspect() async throws -> [String: Any] {
-        try await call("return JSON.stringify(globalThis.__jarvis ? __jarvis.inspect() : {url: location.href, title: document.title, text: '', controls: [], revision: ''})")
+    private func inspect(_ view: WKWebView) async throws -> [String: Any] {
+        try await call(view, "return JSON.stringify(globalThis.__jarvis ? __jarvis.inspect() : {url: location.href, title: document.title, text: '', controls: [], revision: ''})")
     }
 
-    private func loop(goal: String, conversation: Int, existing: JarvisTaskItem?) async {
+    private var prompt: String {
+        let text = latest == goal || latest.isEmpty ? goal : "Task: \(goal)\nLatest instruction from Noah: \(latest)"
+        return String(text.prefix(4000))
+    }
+
+    private func loop() async {
         var claim: JarvisClaim?
-        do {
-            let id: Int
-            if let existing { id = existing.id } else { id = try await client.queue(goal, conversation: conversation) }
-            claim = try await client.claim(id)
-            log("Saved to your chat as a browser task.")
-        } catch {
-            log("Running without saving to chat (\(error.localizedDescription)).")
+        if let id = try? await client.queue(String(prompt.prefix(4000)), conversation: conversation) {
+            claim = try? await client.claim(id)
         }
-        if webView.url == nil {
-            webView.load(URLRequest(url: Self.home))
-            await waitForPage()
-        }
-        var history: [[String: Any]] = []
-        var observed = Set<String>()
-        var finalText = "Run ended. Ask a follow-up to continue."
+        var final: String?
         do {
-            for _ in 0..<20 {
+            for _ in 0..<24 {
+                await waitIfPaused()
                 if stopped || Task.isCancelled { break }
-                log("Thinking…")
-                let action = try await client.plan(["prompt": goal, "history": Array(history.suffix(14)), "tabCount": 1])
+                if redirected {
+                    redirected = false
+                    history.append(["action": ["type": "note"], "result": ["message": "Noah changed the instruction: \(latest)"]])
+                }
+                step = "Thinking…"
+                let action = try await client.plan(["prompt": prompt, "history": Array(history.suffix(14)),
+                                                    "tabCount": tabs.count])
+                await waitIfPaused()
                 if stopped { break }
+                if redirected { continue }
                 var result: [String: Any] = [:]
+                let index = action.tab ?? current
+                guard action.type == "answer" || tabs.indices.contains(index) else {
+                    history.append(["action": action.dictionary, "result": ["message": "There is no such tab."]])
+                    continue
+                }
                 switch action.type {
                 case "answer":
-                    finalText = action.text?.isEmpty == false ? action.text! : "Done."
-                    stopped = true
+                    final = action.text?.isEmpty == false ? action.text! : "Done, sir."
                 case "read":
-                    log("Reading \(webView.title?.isEmpty == false ? webView.title! : "the page")")
-                    result = try await inspect()
+                    select(index)
+                    step = "Reading \(title(index))"
+                    result = try await inspect(tabs[index])
                     for control in (result["controls"] as? [[String: Any]]) ?? [] {
                         if let url = control["url"] as? String { observed.insert(url) }
                     }
-                    // Keep older page text short so the request stays small.
                     history = history.map { entry in
                         guard var old = entry["result"] as? [String: Any], let text = old["text"] as? String else { return entry }
                         old["text"] = String(text.prefix(1500))
                         var copy = entry; copy["result"] = old; return copy
                     }
                 case "open":
-                    guard let raw = action.url, let url = URL(string: raw, relativeTo: webView.url)?.absoluteURL,
+                    guard let raw = action.url, let url = URL(string: raw, relativeTo: tabs[index].url)?.absoluteURL,
                           let target = Self.webURL(url.absoluteString) else {
                         result = ["message": "That address isn't a web page. Skipped."]
                         break
                     }
-                    if !observed.contains(target.absoluteString) && !goal.contains(target.absoluteString) {
-                        guard await ask(BrowserApproval(kind: "open", label: target.host ?? target.absoluteString,
-                                                        detail: target.absoluteString)) else { stopped = true; break }
+                    let known = observed.contains(target.absoluteString) || goal.contains(target.absoluteString)
+                    if !known {
+                        let allowed = await ask(BrowserApproval(kind: "open", label: target.host ?? target.absoluteString,
+                                                                detail: target.absoluteString))
+                        guard allowed else { result = ["message": "Noah declined opening that page."]; break }
                     }
-                    log("Opening \(target.host ?? target.absoluteString)")
-                    webView.load(URLRequest(url: target))
-                    await waitForPage()
-                    result = ["tab": 0, "url": webView.url?.absoluteString ?? target.absoluteString]
+                    if stopped || redirected { break }
+                    step = "Opening \(target.host ?? target.absoluteString)"
+                    let tab: Int
+                    if tabs.count < 8 {
+                        tab = newTab(target)
+                    } else {
+                        tabs[index].load(URLRequest(url: target))
+                        select(index)
+                        tab = index
+                    }
+                    await waitForPage(tabs[tab])
+                    result = ["tab": tab, "url": tabs[tab].url?.absoluteString ?? target.absoluteString]
                 case "click", "fill":
-                    let page = try await inspect()
+                    select(index)
+                    let view = tabs[index]
+                    let page = try await inspect(view)
                     let controls = (page["controls"] as? [[String: Any]]) ?? []
                     guard let wanted = action.control,
                           let control = controls.first(where: { ($0["id"] as? Int) == wanted }) else {
@@ -196,36 +367,38 @@ final class BrowserAgent: NSObject, ObservableObject {
                         break
                     }
                     let label = (control["label"] as? String) ?? "control"
-                    _ = try? await call("__jarvis.highlight(id); return '{}'", ["id": wanted])
+                    _ = try? await call(view, "__jarvis.highlight(id); return '{}'", ["id": wanted])
+                    let risky = action.type == "click" && BrowserCommand.isRisky(label)
                     let approved = await ask(BrowserApproval(kind: action.type, label: label,
-                                                             detail: action.type == "fill" ? action.value : nil))
-                    guard approved, !stopped else { stopped = true; break }
+                                                             detail: action.type == "fill" ? action.value : nil), always: risky)
+                    if stopped || redirected { break }
+                    guard approved else { result = ["message": "Noah declined that step."]; break }
+                    await waitIfPaused()
+                    step = action.type == "fill" ? "Typing into \(label)" : "Tapping \(label)"
                     let payload: [String: Any] = ["action": action.dictionary, "control": control,
                                                   "revision": page["revision"] ?? "", "url": page["url"] ?? ""]
                     let data = try JSONSerialization.data(withJSONObject: payload)
-                    result = try await call("return JSON.stringify(__jarvis.perform(JSON.parse(payload)))",
+                    result = try await call(view, "return JSON.stringify(__jarvis.perform(JSON.parse(payload)))",
                                             ["payload": String(decoding: data, as: UTF8.self)])
-                    log((result["message"] as? String) ?? (action.type == "fill" ? "Typed into \(label)" : "Clicked \(label)"))
-                    await waitForPage()
+                    await waitForPage(view)
                 default:
                     throw JarvisError.server("JARVIS asked for an unknown step.")
                 }
-                if action.type == "answer" { break }
-                if stopped { finalText = "Stopped."; break }
+                if final != nil || stopped { break }
+                if redirected { continue }
                 history.append(["action": action.dictionary, "result": result])
             }
         } catch {
-            finalText = stopped ? "Stopped." : error.localizedDescription
+            if !stopped { final = error.localizedDescription }
         }
-        if stopped && finalText.hasPrefix("Run ended") { finalText = "Stopped." }
-        answer = finalText
-        log(finalText)
-        if let claim {
-            try? await client.finish(claim.id, lease: claim.lease, result: finalText)
-        }
+        let summary = stopped ? "Stopped." : (final ?? "I've gone as far as I can for now, sir. Tell me how to continue.")
+        if let claim { try? await client.finish(claim.id, lease: claim.lease, result: summary) }
         approval = nil
-        running = false
+        step = ""
+        phase = .idle
+        if !stopped { say?(summary) }
     }
+
 
     /// Runs in an isolated content world, so pages can't see or change it.
     static let pageScript = #"""
@@ -294,156 +467,4 @@ final class BrowserAgent: NSObject, ObservableObject {
       return {inspect, perform, highlight};
     })();
     """#
-}
-
-private struct WebViewBox: UIViewRepresentable {
-    let webView: WKWebView
-    func makeUIView(context: Context) -> WKWebView { webView }
-    func updateUIView(_ view: WKWebView, context: Context) {}
-}
-
-struct BrowserAgentView: View {
-    let client: JarvisClient
-    let launch: BrowserLaunch
-    var done: (String) -> Void
-    @StateObject private var agent: BrowserAgent
-    @Environment(\.dismiss) private var dismiss
-    @State private var goal = ""
-    @State private var addressField = ""
-    @State private var queued: [JarvisTaskItem] = []
-    @FocusState private var editingAddress: Bool
-
-    private let ice = Color(red: 0.61, green: 0.87, blue: 1)
-
-    init(client: JarvisClient, launch: BrowserLaunch, done: @escaping (String) -> Void) {
-        self.client = client
-        self.launch = launch
-        self.done = done
-        _agent = StateObject(wrappedValue: BrowserAgent(client: client))
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            ZStack(alignment: .top) {
-                WebViewBox(webView: agent.webView)
-                if agent.loading { ProgressView().progressViewStyle(.linear).tint(ice) }
-                if agent.running {
-                    Label("JARVIS is browsing", systemImage: "sparkles")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .padding(.top, 8)
-                }
-            }
-            panel
-        }
-        .tint(ice)
-        .task {
-            agent.go(BrowserAgent.home.absoluteString)
-            if let first = launch.goal {
-                goal = first
-                agent.start(goal: first, conversation: launch.conversation)
-            } else {
-                queued = (try? await client.tasks()) ?? []
-            }
-        }
-        .onChange(of: agent.address) { _, value in if !editingAddress { addressField = value } }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 8) {
-            Button("Done") {
-                agent.stop()
-                done(agent.answer.map { "JARVIS Browser: " + $0 } ?? "")
-                dismiss()
-            }
-            Button { agent.webView.goBack() } label: { Image(systemName: "chevron.backward") }
-                .disabled(!agent.webView.canGoBack)
-                .accessibilityLabel("Back")
-            TextField("Search or enter address", text: $addressField)
-                .textInputAutocapitalization(.never).autocorrectionDisabled()
-                .keyboardType(.webSearch)
-                .focused($editingAddress)
-                .submitLabel(.go)
-                .onSubmit { agent.go(addressField) }
-                .padding(.horizontal, 10).padding(.vertical, 7)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
-            Button { agent.webView.reload() } label: { Image(systemName: "arrow.clockwise") }
-                .accessibilityLabel("Reload")
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.ultraThinMaterial)
-    }
-
-    private var panel: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            if let approval = agent.approval {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(approvalTitle(approval)).font(.subheadline.weight(.semibold))
-                    if let detail = approval.detail { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(3) }
-                    HStack {
-                        Button("Allow") { agent.respond(true) }.buttonStyle(.borderedProminent)
-                        Button("Stop", role: .destructive) { agent.stop() }.buttonStyle(.bordered)
-                    }
-                }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(ice.opacity(0.14), in: RoundedRectangle(cornerRadius: 14))
-            }
-            if let last = agent.events.last {
-                ScrollView {
-                    Text(agent.answer ?? last).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-                        .textSelection(.enabled)
-                }
-                .frame(maxHeight: agent.answer == nil ? 44 : 140)
-            }
-            if !agent.running && !queued.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(queued) { task in
-                            Button {
-                                goal = task.prompt
-                                queued.removeAll { $0.id == task.id }
-                                agent.start(goal: task.prompt, conversation: task.conversation ?? 1, task: task)
-                            } label: {
-                                Label(task.prompt, systemImage: "tray.and.arrow.down").lineLimit(1)
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                    }
-                }
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                TextField("Tell JARVIS what to do here", text: $goal, axis: .vertical)
-                    .lineLimit(1...4)
-                    .padding(10)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-                    .disabled(agent.running)
-                if agent.running {
-                    Button { agent.stop() } label: { Image(systemName: "stop.circle.fill").font(.system(size: 30)) }
-                        .accessibilityLabel("Stop JARVIS")
-                } else {
-                    Button { agent.start(goal: goal, conversation: launch.conversation) } label: {
-                        Image(systemName: "arrow.up.circle.fill").font(.system(size: 30))
-                    }
-                    .disabled(goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel("Start")
-                }
-            }
-            Toggle("Ask before clicking or typing", isOn: $agent.askFirst)
-                .font(.caption)
-                .disabled(agent.running)
-        }
-        .padding(12)
-        .background(.ultraThinMaterial)
-    }
-
-    private func approvalTitle(_ approval: BrowserApproval) -> String {
-        switch approval.kind {
-        case "fill": return "Type into “\(approval.label)”?"
-        case "open": return "Open \(approval.label)?"
-        default: return "Click “\(approval.label)”?"
-        }
-    }
 }
