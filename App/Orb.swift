@@ -131,7 +131,8 @@ struct OrbHomeView: View {
     @State private var listeningLine: UUID?     // your sentence being heard
     @State private var speakingLine: UUID?      // JARVIS's sentence being spoken
     @State private var notice = ""
-    @State private var showChats = false
+    @State private var showSettings = false
+    @State private var browser: BrowserLaunch?
     @State private var lastHeard = Date()
     @State private var silenceWatch: Task<Void, Never>?
     @State private var reply: Task<Void, Never>?
@@ -157,11 +158,18 @@ struct OrbHomeView: View {
                         .tracking(4)
                         .foregroundStyle(.white.opacity(0.5))
                     Spacer()
-                    Button { open() } label: {
-                        Image(systemName: "text.bubble").font(.body).frame(width: 40, height: 40)
+                    if client != nil {
+                        Button { openBrowser() } label: {
+                            Image(systemName: "globe").font(.body).frame(width: 40, height: 40)
+                        }
+                        .foregroundStyle(.white.opacity(0.45))
+                        .accessibilityLabel("JARVIS Browser")
+                    }
+                    Button { openSettings() } label: {
+                        Image(systemName: "gearshape").font(.body).frame(width: 40, height: 40)
                     }
                     .foregroundStyle(.white.opacity(0.45))
-                    .accessibilityLabel("Chats and settings")
+                    .accessibilityLabel("Connection and help")
                 }
                 .padding(.horizontal, 20).padding(.top, 6)
                 OrbView(mood: mood, level: CGFloat(mood == .speaking ? voiceOut.level : voiceIn.level), beat: voiceOut.beat)
@@ -185,10 +193,22 @@ struct OrbHomeView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .fullScreenCover(isPresented: $showChats, onDismiss: {
+        .sheet(isPresented: $showSettings, onDismiss: {
             token = JarvisCredentials.read() ?? ""
+            greet()
         }) {
-            JarvisView(onClose: { showChats = false })
+            ConnectionView(endpoint: server.isEmpty ? ConnectionView.defaultServer : server, token: token) { endpoint, value in
+                try JarvisCredentials.save(value)
+                token = value
+                server = endpoint.absoluteString
+            }
+        }
+        .fullScreenCover(item: $browser) { launch in
+            if let client {
+                BrowserAgentView(client: client, launch: launch) { summary in
+                    if !summary.isEmpty { _ = add(summary, fromJarvis: true) }
+                }
+            }
         }
         .onChange(of: voiceIn.transcript) { _, text in
             guard voiceIn.listening, let id = listeningLine else { return }
@@ -210,7 +230,8 @@ struct OrbHomeView: View {
         .onOpenURL { url in
             // jarvis://listen from the widget, Control Center or Action button.
             guard url.scheme == "jarvis", url.host == "listen" else { return }
-            showChats = false
+            showSettings = false
+            browser = nil
             endConversation()
             guard client != nil else { return }
             talking = true
@@ -250,7 +271,7 @@ struct OrbHomeView: View {
     }
 
     private var status: String {
-        if client == nil { return "TAP THE CHAT ICON TO CONNECT" }
+        if client == nil { return "TAP TO CONNECT" }
         switch mood {
         case .idle: return talking ? "" : "TAP TO TALK"
         case .listening: return "LISTENING"
@@ -270,13 +291,18 @@ struct OrbHomeView: View {
         return line.id
     }
 
-    private func open() {
+    private func openSettings() {
         endConversation()
-        showChats = true
+        showSettings = true
+    }
+
+    private func openBrowser() {
+        endConversation()
+        browser = BrowserLaunch(goal: nil, conversation: conversationID)
     }
 
     private func tapOrb() {
-        guard client != nil else { open(); return }
+        guard client != nil else { openSettings(); return }
         switch mood {
         case .idle:
             talking = true
@@ -351,7 +377,7 @@ struct OrbHomeView: View {
 
     /// Opens every visit with "Hello, sir.", then listens.
     private func greet() {
-        guard client != nil, !showChats, mood == .idle, !talking,
+        guard client != nil, !showSettings, browser == nil, mood == .idle, !talking,
               Date().timeIntervalSince(greetedAt) > 3 else { return }
         greetedAt = Date()
         talking = true

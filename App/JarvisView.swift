@@ -393,11 +393,17 @@ struct JarvisView: View {
     }
 }
 
-private struct ConnectionView: View {
+struct ConnectionView: View {
     static let defaultServer = "https://jarvis-backend-sage.vercel.app"
     @State var endpoint: String
     @State var token: String
     var save: (URL, String) throws -> Void
+
+    init(endpoint: String, token: String, save: @escaping (URL, String) throws -> Void) {
+        _endpoint = State(initialValue: endpoint)
+        _token = State(initialValue: token)
+        self.save = save
+    }
     @Environment(\.dismiss) private var dismiss
     @State private var status = ""
     @State private var busy = false
